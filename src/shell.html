@@ -68,7 +68,7 @@ body:not(.adv) .advOnly{display:none!important}
 .simple{margin-top:8px}.sGo{font-size:22px;padding:14px 34px;border-radius:14px}
 .sGrid{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start;margin-top:8px}
 .sBig{font-size:30px;font-weight:800;display:flex;align-items:center;gap:12px}.sBig .tile{width:52px;height:70px}.sBig .tile b{font-size:28px}
-#sThumb{border-radius:8px;background:#000;max-width:260px}#sDiag{max-width:260px}
+#sThumb{border-radius:8px;background:#000;max-width:260px}.tile.unsure{outline:3px solid #ff9500;outline-offset:-1px}.oppSeat{margin-right:14px;display:inline-flex;align-items:center;gap:3px}#sDiag{max-width:260px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#222;color:#fff;padding:10px 16px;border-radius:12px;max-width:90vw;opacity:0;transition:.25s;pointer-events:none;z-index:30;font-size:14px}#toast.on{opacity:1;transform:translateX(-50%)}
 </style>
 </head>
@@ -87,13 +87,14 @@ body:not(.adv) .advOnly{display:none!important}
 <section id="pSimple" class="card simple">
   <div class="row">
     <button class="pri sGo" id="sStart">開始</button>
-    <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕</span>
+    <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
     <button class="sm" id="sMore" style="margin-left:auto">進階</button>
   </div>
   <div class="sGrid">
     <div>
       <div id="sAdvice"><div class="muted">還沒有建議</div></div>
       <div class="row"><span class="lab">手牌</span><span class="tiles" id="sHand"></span></div>
+      <div class="row mini" id="sOpp"></div>
       <div class="mini" id="sInfo"></div>
     </div>
     <div><canvas id="sThumb" width="260" height="347"></canvas><div class="mini" id="sDiag"></div></div>
@@ -150,6 +151,7 @@ body:not(.adv) .advOnly{display:none!important}
       <button id="btnGrab">抓一張畫面</button>
       <label class="tap"><input type="file" id="fileIn" accept="image/*" style="display:none"><span class="btnlike">上傳截圖</span></label>
       <button class="pri" id="btnRec">辨識這張畫面</button>
+      <button id="btnCal">重新找牌桌</button>
       <label class="mini"><input type="checkbox" id="live"> 每 <input id="liveMs" type="number" value="1500" min="500" step="250"> 毫秒自動讀</label>
       <label class="mini"><input type="checkbox" id="autoWall" checked> 讀不到牌數時自動估</label>
       <label class="mini"><input type="checkbox" id="recOnUpload" checked> 上傳後馬上辨識</label>
@@ -204,20 +206,22 @@ body:not(.adv) .advOnly{display:none!important}
 <!-- ===== 說明 ===== -->
 <section id="pHelp" class="page advOnly">
   <div class="card">
-    <h3>第一次設定</h3>
+    <h3>怎麼用</h3>
     <ol class="steps">
-      <li>框和範本已經照你的錄影設定好了：直式 iPad，遊戲在「幕前調度」的下半部視窗，Safari 在上面。視窗位置要和錄影一樣。</li>
-      <li>到「讀牌」按<b>開始分享畫面</b>（或上傳一張截圖），看藍色框有沒有對準牌。沒對準就選那個區域重新拖框。</li>
-      <li>錄影裡沒出現的牌、數字、門風字還沒有範本：按「檢查缺哪些」。遇到時切到<b>標範本</b>，點那一格選它是什麼。橘框就是不確定的格子。</li>
-      <li>我的副露、對手的副露和花在錄影裡很少出現，位置可能要自己補框。</li>
-      <li>按「匯出設定」備份，換裝置時可以匯入。</li>
+      <li>用 Safari 開這個網頁，跟遊戲一起放在畫面上（幕前調度）。遊戲視窗放哪裡、多大都可以，它會自己找牌桌在哪裡。</li>
+      <li>按「開始」，選分享整個螢幕。進到牌桌後，縮圖上的紅框會套在你的手牌上。</li>
+      <li>輪到你摸牌時（手牌＋摸牌＝14 張）會出建議。</li>
+      <li>讀錯的牌（尤其是橘框、不太確定的）點一下，選正確的牌，它就記住了，下次會認得。對手吃碰看不清的「?」也一樣。</li>
+      <li>如果移動或縮放了遊戲視窗，讀不到手牌幾秒後它會自己重新找；也可以到「進階 → 讀牌」按「重新找牌桌」。</li>
     </ol>
-    <h3>打牌時</h3>
-    <ol class="steps">
-      <li>勾「自動讀」。剩餘牌數、圈風、門風會自動讀；莊家用「一局開始第一個打牌的人」判斷；連莊要自己填。輪到你（摸牌格有牌）時會自動給建議。</li>
-      <li>讀錯的牌，到「牌局」頁點一下就能刪掉，再按＋補上。</li>
-      <li>看得出對手已經聽牌時，可以在他那一欄改成「看起來聽了」。</li>
-    </ol>
+    <h3>自動讀到的東西</h3>
+    <ul class="steps">
+      <li>手牌、摸到的牌、自己的吃碰槓、四家牌河、自己的花、剩餘牌數、圈風、門風、莊家（看「莊」字圖示）。</li>
+      <li>連莊：同一家接著當莊會自動加 1，換人當莊歸零（要從一局開頭就開著才算得到）。</li>
+      <li>對手的吃碰：對家的每張都認得；上家、下家認得出內建或你教過的牌，其他顯示「?」。對家的槓看得出來，上家、下家的槓會當成 3 張。</li>
+      <li>對手的花：對家一張一張數；上家、下家的花疊在一起，只看得出「有沒有」，有兩張以上會少算（只影響放槍時估的番數）。</li>
+      <li>檢查：同一張牌看到超過 4 張時會提醒，表示有地方讀錯。每局結束會在紀錄裡寫下牌河有沒有讀完整。</li>
+    </ul>
     <h3>它怎麼算</h3>
     <ul class="steps">
       <li><b>算番</b>：照你的番種表和五個原則（不重複計、不拆開重組、不重複組合、就高不就低、套算一次）。所有拆法都試一遍，取最高。</li>

@@ -13,11 +13,11 @@
   var SEATS = ['我', '下家', '對家', '上家'];
   var WINDS = ['東', '南', '西', '北'];
   var LBL_F = 34, LBL_E = 35, LBL_B = 36; // 花、空格、牌背
-  var STORE = 'mjhelper.v1';
+  var STORE = 'mjhelper.v2';
 
   function load() { try { return JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) { return null; } }
   function save() {
-    try { localStorage.setItem(STORE, JSON.stringify({ regions: CFG.regions, templates: CFG.templates, settings: settingsOf() })); $('#saveNote').textContent = '已存在這台 iPad'; }
+    try { localStorage.setItem(STORE, JSON.stringify({ regions: CFG.regions, userTemplates: CFG.userTemplates, settings: settingsOf() })); $('#saveNote').textContent = '已存在這台 iPad'; }
     catch (e) { $('#saveNote').textContent = '無法存到瀏覽器（請用「匯出設定」備份）'; }
   }
 
@@ -48,10 +48,7 @@
     ['dealer3', '莊字圖示（上家）', 1, 1, 0, 'lr-tb', 'dealer', [696, 1720, 798, 1808]],
     ['melds1', '下家吃碰槓（斜放一疊）', 4, 3, 0, 'lr-tb', 'om1', null],
     ['melds2', '對家吃碰槓（倒放一排）', 4, 3, 0, 'lr-tb', 'om2', null],
-    ['melds3', '上家吃碰槓（斜放一疊）', 4, 3, 0, 'lr-tb', 'om3', null],
-    ['flow1', '下家的花', 1, 8, 0, 'lr-tb', 'flow', null],
-    ['flow2', '對家的花', 1, 8, 0, 'lr-tb', 'flow', null],
-    ['flow3', '上家的花', 1, 8, 0, 'lr-tb', 'flow', null]
+    ['melds3', '上家吃碰槓（斜放一疊）', 4, 3, 0, 'lr-tb', 'om3', null]
   ];
   var DEF_BY = {}; REGION_DEFS.forEach(function (d) { DEF_BY[d[0]] = d; });
   // 對手的吃碰槓：一組一組疊著放。x0,y0=第一組第一張的左上角，tw,th=一張的大小，sx,sy=同一組下一張的位移，gx,gy=組與組之間多出來的空隙（原生像素）
@@ -73,11 +70,11 @@
     return r;
   }
   var DEFAULT_TEMPLATES = /*DEFAULT_TEMPLATES*/[];
-  var CFG = { regions: defaultRegions(), templates: DEFAULT_TEMPLATES.slice() };
+  var CFG = { regions: defaultRegions(), templates: DEFAULT_TEMPLATES.slice(), userTemplates: [] }; // 內建範本＋你自己教的
   var saved = load();
   if (saved) {
     if (saved.regions) Object.keys(saved.regions).forEach(function (k) { if (STACK_DEFS[k] && !saved.regions[k].stack) return; if (CFG.regions[k]) { CFG.regions[k] = saved.regions[k]; if (!CFG.regions[k].order) CFG.regions[k].order = DEF_BY[k][5]; } });
-    if (saved.templates && saved.templates.length) CFG.templates = saved.templates;
+    if (saved.userTemplates && saved.userTemplates.length) { CFG.userTemplates = saved.userTemplates; CFG.templates = DEFAULT_TEMPLATES.concat(CFG.userTemplates); }
   }
 
   // ---------- 牌的畫法 ----------
@@ -308,13 +305,157 @@
   $('#btnLogCopy').onclick = function () { var t = LOG.join('\n'); try { navigator.clipboard.writeText(t).then(function () { alert('已複製 ' + LOG.length + ' 行'); }, function () { alert('無法複製，請直接選取文字'); }); } catch (e) { alert('無法複製，請直接選取文字'); } };
 
   // ================= 讀牌 =================
-  var frame = document.createElement('canvas'); // 原尺寸畫面
+  var frame = document.createElement('canvas'); // 分享畫面（已轉正）
   var fctx = frame.getContext('2d', { willReadFrequently: true });
   var view = $('#view'), vctx = view.getContext('2d');
   var video = $('#video');
   var stream = null, liveTimer = null;
   var curRegion = 'hand', mode = 'draw', curPage = 'pGame';
+  var HAND_KEYS = { hand: 1, drawn: 1, melds0: 1 };
 
+  // ---------- 遊戲畫面在分享畫面裡的位置（自動校正） ----------
+  // 所有框都以「錄影原生畫面」（2384×3180）記錄。GEO 把框換到目前的畫面：
+  // 畫面座標（先把畫面縮放成寬 2384） = o + s × 原生座標。遊戲開在別的位置、縮小、或是在「照片」裡播錄影都能對上。
+  var GEO = { s: 1, ox: 0, oy: 0, score: 0, found: true };
+  var RES = { x: 0, y: 0 }; // 手牌區額外微調（畫面比例）
+  function frameHn() { return frame.width ? frame.height * NW / frame.width : NH; }
+  function mapRect(c, key) {
+    var Hn = frameHn();
+    var o = { x: (GEO.ox + GEO.s * c.x * NW) / NW, y: (GEO.oy + GEO.s * c.y * NH) / Hn, w: c.w * GEO.s, h: c.h * GEO.s * NH / Hn, r: c.r, c: c.c, order: c.order };
+    if (key && HAND_KEYS[key]) { o.x += RES.x; o.y += RES.y; }
+    return o;
+  }
+  function unmapRect(c, key) {
+    var Hn = frameHn(), x = c.x, y = c.y;
+    if (key && HAND_KEYS[key]) { x -= RES.x; y -= RES.y; }
+    return { x: (x * NW - GEO.ox) / GEO.s / NW, y: (y * Hn - GEO.oy) / GEO.s / NH, w: c.w / GEO.s, h: c.h / GEO.s * Hn / NH };
+  }
+  var REF = /*REF_DATA*/null; // 錄影畫面下方（手牌＋底部黑條）的灰階縮圖，用來找遊戲畫面
+  (function () {
+    if (!REF) return;
+    ['r16', 'r4'].forEach(function (k) {
+      var bin = atob(REF[k].b64), d = new Float32Array(bin.length);
+      for (var i = 0; i < bin.length; i++) d[i] = bin.charCodeAt(i);
+      REF[k].d = d;
+    });
+  })();
+  function grayOf(div) {
+    var w = Math.round(NW / div), h = Math.round(frame.height * w / frame.width);
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    var x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.drawImage(frame, 0, 0, w, h);
+    var d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+    for (var i = 0, j = 0; i < g.length; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+    var img = { w: w, h: h, g: g }, W = w + 1, S1 = new Float64Array(W * (h + 1)), S2 = new Float64Array(W * (h + 1));
+    for (var y = 1; y <= h; y++) {
+      var r1 = 0, r2 = 0;
+      for (var xx = 1; xx <= w; xx++) { var v = g[(y - 1) * w + xx - 1]; r1 += v; r2 += v * v; S1[y * W + xx] = S1[(y - 1) * W + xx] + r1; S2[y * W + xx] = S2[(y - 1) * W + xx] + r2; }
+    }
+    img.S1 = S1; img.S2 = S2; img.W = W;
+    return img;
+  }
+  function scaleTpl(ref, s) { // 雙線性縮放範本，減掉平均
+    var tw = Math.max(4, Math.round(ref.w * s)), th = Math.max(4, Math.round(ref.h * s)), t = new Float32Array(tw * th), m = 0;
+    for (var y = 0; y < th; y++) {
+      var sy = Math.min(ref.h - 1.001, Math.max(0, (y + 0.5) / s - 0.5)), y0 = sy | 0, fy = sy - y0;
+      for (var x = 0; x < tw; x++) {
+        var sx = Math.min(ref.w - 1.001, Math.max(0, (x + 0.5) / s - 0.5)), x0 = sx | 0, fx = sx - x0;
+        var a = ref.d[y0 * ref.w + x0], b = ref.d[y0 * ref.w + x0 + 1], c = ref.d[(y0 + 1) * ref.w + x0], d = ref.d[(y0 + 1) * ref.w + x0 + 1];
+        var v = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+        t[y * tw + x] = v; m += v;
+      }
+    }
+    m /= t.length;
+    var n2 = 0; for (var i = 0; i < t.length; i++) { t[i] -= m; n2 += t[i] * t[i]; }
+    return { w: tw, h: th, t: t, n: Math.sqrt(n2) || 1 };
+  }
+  function nccAt(img, tp, x, y) { // 正規化相關係數
+    var W = img.W, x1 = x + tp.w, y1 = y + tp.h, n = tp.w * tp.h;
+    var s1 = img.S1[y1 * W + x1] - img.S1[y * W + x1] - img.S1[y1 * W + x] + img.S1[y * W + x];
+    var s2 = img.S2[y1 * W + x1] - img.S2[y * W + x1] - img.S2[y1 * W + x] + img.S2[y * W + x];
+    var v = s2 - s1 * s1 / n; if (v <= 1e-6) return -1;
+    var dot = 0, g = img.g, t = tp.t, iw = img.w;
+    for (var j = 0; j < tp.h; j++) { var o = (y + j) * iw + x, q = j * tp.w; for (var i = 0; i < tp.w; i++) dot += g[o + i] * t[q + i]; }
+    return dot / (Math.sqrt(v) * tp.n);
+  }
+  function geoSearch() { // 粗找：寬 149 的縮圖上試各種大小與位置
+    var g = grayOf(16), best = { v: -2 };
+    for (var s = 0.45; s <= 1.031; s += 0.02) {
+      var tp = scaleTpl(REF.r16, s); if (tp.w > g.w || tp.h > g.h) continue;
+      for (var y = Math.floor(g.h * 0.3); y + tp.h <= g.h; y++) for (var x = 0; x + tp.w <= g.w; x++) {
+        var v = nccAt(g, tp, x, y); if (v > best.v) best = { v: v, s: s, x: x, y: y };
+      }
+    }
+    return best;
+  }
+  function geoRefine(c) { // 細調：寬 596 的縮圖
+    var g = grayOf(4), b = { v: -2 };
+    for (var s = c.s - 0.03; s <= c.s + 0.0301; s += 0.005) {
+      var tp = scaleTpl(REF.r4, s);
+      for (var y = c.y * 4 - 10; y <= c.y * 4 + 10; y += 2) for (var x = c.x * 4 - 10; x <= c.x * 4 + 10; x += 2) {
+        if (x < 0 || y < 0 || x + tp.w > g.w || y + tp.h > g.h) continue;
+        var v = nccAt(g, tp, x, y); if (v > b.v) b = { v: v, s: s, x: x, y: y, tp: tp };
+      }
+    }
+    if (b.tp) {
+      var b2 = b;
+      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+        var x2 = b.x + dx, y2 = b.y + dy; if (x2 < 0 || y2 < 0 || x2 + b.tp.w > g.w || y2 + b.tp.h > g.h) continue;
+        var v2 = nccAt(g, b.tp, x2, y2); if (v2 > b2.v) b2 = { v: v2, s: b.s, x: x2, y: y2, tp: b.tp };
+      }
+      b = b2;
+    }
+    // 跟「位置大小都跟錄影一樣」比：差不多就用原樣，最準
+    var tpI = scaleTpl(REF.r4, 1), yI = Math.round(REF.y0 / 4);
+    if (tpI.w <= g.w && yI + tpI.h <= g.h) {
+      var vI = nccAt(g, tpI, 0, yI);
+      if (vI >= b.v - 0.01) return { v: vI, s: 1, ox: 0, oy: 0 };
+    }
+    return { v: b.v, s: b.s, ox: b.x * 4, oy: b.y * 4 - b.s * REF.y0 };
+  }
+  function calibrate() {
+    if (!frame.width || !REF) return GEO;
+    var c = geoSearch();
+    if (c.v < 0.45) { GEO.found = false; GEO.score = c.v; return GEO; }
+    var f = geoRefine(c);
+    GEO = { s: f.s, ox: f.ox, oy: f.oy, score: f.v, found: f.v > 0.5 };
+    RES = { x: 0, y: 0 };
+    // 再確認一次：手牌位置上真的有一排牌（避免在大廳、結算畫面誤認）
+    // 桌面要是藍灰色、手牌位置要有一排亮亮的牌
+    if (GEO.found) { measureTable(); if (f.v < 0.7 || tableRGB[2] < tableRGB[0] + 5 || handEvidence() < 4) GEO.found = false; }
+    if (GEO.found) alignHandResidual();
+    return GEO;
+  }
+  function handEvidence() { // 手牌位置上有幾格是「亮亮的牌面」
+    var r = CFG.regions.hand; if (!r || !r.w) return 0;
+    return cellRects(r, 'hand').filter(function (c) { return brightFrac({ x: c.x + c.w * 0.15, y: c.y + c.h * 0.2, w: c.w * 0.7, h: c.h * 0.6 }) > 0.35; }).length;
+  }
+  function brightFrac(cell) {
+    var p = pxRect(cell); if (!p) return 0;
+    var d = fctx.getImageData(p.x, p.y, p.w, p.h).data, n = 0;
+    for (var i = 0; i < d.length; i += 4) if ((d[i] + d[i + 1] + d[i + 2]) / 3 > tableLum * 1.12) n++;
+    return n / (p.w * p.h);
+  }
+  // 手牌區再細調幾個像素（找最像牌的位置）
+  function handScore() {
+    var R = readRegion('hand', true); if (!R) return 0;
+    return R.reduce(function (a, c) { return a + (c.l < 34 ? Math.max(0, c.s) : 0); }, 0);
+  }
+  function alignHandResidual() {
+    measureTable();
+    var best = { s: handScore(), x: 0, y: 0 };
+    [-0.006, -0.004, -0.002, 0.002, 0.004, 0.006].forEach(function (dy) {
+      RES = { x: 0, y: dy }; var s = handScore(); if (s > best.s + 0.4) best = { s: s, x: 0, y: dy };
+    });
+    var by = best.y;
+    [-0.004, 0.004].forEach(function (dx) {
+      RES = { x: dx, y: by }; var s = handScore(); if (s > best.s + 0.4) best = { s: s, x: dx, y: by };
+    });
+    RES = { x: best.x, y: best.y };
+  }
+
+  // ---------- 區域設定（進階） ----------
   var regSel = $('#regSel');
   REGION_DEFS.forEach(function (d) { var o = document.createElement('option'); o.value = d[0]; o.textContent = d[1]; regSel.appendChild(o); });
   regSel.onchange = function () { curRegion = regSel.value; syncRegInputs(); drawView(); };
@@ -323,9 +464,12 @@
     $('#' + id).addEventListener('change', function () { var r = CFG.regions[curRegion]; r.rows = +$('#rRows').value; r.cols = +$('#rCols').value; r.rot = +$('#rRot').value; r.order = $('#rOrder').value; save(); drawView(); });
   });
   $('#btnRegReset').onclick = function () { if (confirm2('regreset', this, '把所有框還原成錄影版的位置')) { CFG.regions = defaultRegions(); save(); syncRegInputs(); drawView(); } };
-  $('#btnTplReset').onclick = function () { if (confirm2('tplreset', this, '把範本還原成錄影版（會刪掉你自己標的）')) { CFG.templates = DEFAULT_TEMPLATES.slice(); save(); $('#tplCount').textContent = CFG.templates.length; } };
+  $('#btnTplReset').onclick = function () { if (confirm2('tplreset', this, '刪掉你自己標的範本，只留內建的')) { CFG.userTemplates = []; CFG.templates = DEFAULT_TEMPLATES.slice(); save(); $('#tplCount').textContent = CFG.templates.length; } };
+  $('#btnCal').onclick = function () { if (!frame.width) { alert('還沒有畫面'); return; } calibrate(); geoNote(); drawView(); };
+  function geoNote() { $('#recNote').textContent = GEO.found ? '找到牌桌：大小 ' + Math.round(GEO.s * 100) + '%、位置 (' + Math.round(GEO.ox) + ', ' + Math.round(GEO.oy) + ')' : '找不到牌桌（大廳、結算畫面時找不到是正常的）'; }
   document.querySelectorAll('input[name=mode]').forEach(function (el) { el.onchange = function () { mode = el.value; }; });
 
+  // ---------- 螢幕分享 ----------
   $('#btnShare').onclick = async function () {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { alert('這個瀏覽器不能分享螢幕，請改用「上傳截圖」。'); return; }
     try {
@@ -333,18 +477,13 @@
       video.srcObject = stream; await video.play();
       stream.getVideoTracks()[0].addEventListener('ended', stopShare);
       $('#shareState').textContent = '分享中';
-      setTimeout(function () { chooseRotation(); checkAspect(); }, 600);
-    } catch (e) { alert('無法開始分享（' + e.message + '）。如果是在 Claude 的預覽框裡開的，請改用下載的 HTML 檔放到 https 網址開，或先用「上傳截圖」。'); }
+      setTimeout(function () { chooseRotation(); geoNote(); }, 600);
+    } catch (e) { alert('無法開始分享（' + e.message + '）。如果是在 Claude 的預覽框裡開的，請改用 GitHub 的網址開，或先用「上傳截圖」。'); }
   };
-  function checkAspect() {
-    if (!frame.width) return;
-    var ar = frame.width / frame.height, want = NW / NH;
-    if (Math.abs(ar - want) > 0.03) alert('畫面比例跟錄影不同（' + frame.width + '×' + frame.height + '），預設框可能對不準，請到「讀牌」檢查框的位置。');
-  }
   function stopShare() { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; $('#shareState').textContent = '未分享'; $('#live').checked = false; clearInterval(liveTimer); }
   $('#btnStop').onclick = stopShare;
-  // iPad 分享出來的畫面常常是「橫的」（整個畫面轉了 90°），要轉回直的才對得上框
-  var rotDir = 0, badFrames = 0, alignCount = 0; // 0=不轉，1=順時針轉 90°，-1=逆時針轉 90°
+  // iPad 分享出來的畫面常常是橫的（整個畫面轉了 90°），要轉回直的
+  var rotDir = 0, badFrames = 0; // 0=不轉，1=順時針轉 90°，-1=逆時針轉 90°
   function drawVideo(dir) {
     var vw = video.videoWidth, vh = video.videoHeight;
     if (!dir) { frame.width = vw; frame.height = vh; fctx.drawImage(video, 0, 0); return; }
@@ -353,42 +492,12 @@
     if (dir === 1) { fctx.translate(vh, 0); fctx.rotate(Math.PI / 2); } else { fctx.translate(0, vw); fctx.rotate(-Math.PI / 2); }
     fctx.drawImage(video, 0, 0); fctx.restore();
   }
-  // 手牌區自動對位：上下左右小範圍試，找最像牌的位置（iPad 實際畫面跟錄影可能差幾個像素）
-  var handOff = { x: 0, y: 0 };
-  function shiftRegions(dx, dy) {
-    ['hand', 'drawn', 'melds0'].forEach(function (k) { var r = CFG.regions[k]; if (r && r.w) { r.x += dx; r.y += dy; } });
-  }
-  function handScore() {
-    var R = readRegion('hand'); if (!R) return 0;
-    return R.reduce(function (a, c) { return a + (c.l < 34 ? Math.max(0, c.s) : 0); }, 0);
-  }
-  function alignHand() {
-    shiftRegions(-handOff.x, -handOff.y); handOff = { x: 0, y: 0 };
-    measureTable();
-    var best = { s: handScore(), x: 0, y: 0 };
-    [-0.03, -0.024, -0.018, -0.012, -0.006, 0, 0.006, 0.012, 0.018, 0.024, 0.03].forEach(function (dy) {
-      [-0.012, -0.006, 0, 0.006, 0.012].forEach(function (dx) {
-        if (!dx && !dy) return;
-        shiftRegions(dx, dy); var s = handScore(); shiftRegions(-dx, -dy);
-        if (s > best.s + 0.5) best = { s: s, x: dx, y: dy };
-      });
-    });
-    shiftRegions(best.x, best.y); handOff = { x: best.x, y: best.y };
-    return best.s;
-  }
-  function frameScore() { // 這個方向讀得出多少東西
-    var R = recognize(), sc = 0;
-    if (R.hand) sc += R.hand.filter(function (c) { return !c.low && c.l < 34; }).length;
-    if (readNumber(R.wall) != null) sc += 5;
-    if (R.seat && !R.seat[0].low) sc += 2;
-    return sc;
-  }
-  function chooseRotation() {
-    var land = video.videoWidth > video.videoHeight, opts = land ? [1, -1, 0] : [0, 1, -1], best = opts[0], bs = -1;
-    opts.forEach(function (d) { drawVideo(d); var s = frameScore(); if (s > bs) { bs = s; best = d; } });
-    rotDir = best; drawVideo(rotDir);
-    alignHand();
-    return bs;
+  function chooseRotation() { // 每個方向都找一次牌桌，最像的就是對的方向
+    if (!video.videoWidth) return;
+    var land = video.videoWidth > video.videoHeight, opts = land ? [1, -1, 0] : [0, 1, -1], best = null;
+    opts.forEach(function (d) { drawVideo(d); var c = geoSearch(); if (!best || c.v > best.v) best = { v: c.v, d: d }; });
+    rotDir = best.d; drawVideo(rotDir);
+    calibrate();
   }
   function grabVideo() {
     if (!stream || !video.videoWidth) return false;
@@ -397,15 +506,19 @@
     return true;
   }
   $('#btnGrab').onclick = function () { if (!grabVideo()) alert('還沒開始分享畫面'); };
-  function loadImageToFrame(src, cb) {
+  function loadImageToFrame(src, cb, cal) {
     var img = new Image();
-    img.onload = function () { frame.width = img.naturalWidth; frame.height = img.naturalHeight; fctx.drawImage(img, 0, 0); drawView(); if (cb) cb(); };
+    img.onload = function () {
+      frame.width = img.naturalWidth; frame.height = img.naturalHeight; fctx.drawImage(img, 0, 0);
+      if (cal) { calibrate(); geoNote(); }
+      drawView(); if (cb) cb();
+    };
     img.src = src;
   }
   $('#fileIn').onchange = function () {
     var f = this.files[0]; if (!f) return;
     var u = URL.createObjectURL(f);
-    loadImageToFrame(u, function () { URL.revokeObjectURL(u); checkAspect(); if ($('#recOnUpload').checked) recognizeAndApply(false); });
+    loadImageToFrame(u, function () { URL.revokeObjectURL(u); if ($('#recOnUpload').checked) recognizeAndApply(false); }, true);
     this.value = '';
   };
   $('#live').onchange = function () {
@@ -415,16 +528,23 @@
       liveTimer = setInterval(liveTick, Math.max(500, +$('#liveMs').value || 1500));
     }
   };
-
+  function handCount(rec) { return rec && rec.hand ? rec.hand.filter(function (c) { return c.l < 34 && (!c.low || c.s > 0.3); }).length : 0; }
   function liveTick() {
     if (!grabVideo()) return;
-    var rec = recognizeAndApply(true);
-    var n = rec && rec.hand ? rec.hand.filter(function (c) { return c.l < 34 && (!c.low || c.s > 0.3); }).length : 0;
-    badFrames = n >= 4 ? 0 : badFrames + 1;
-    if (badFrames === 6) { chooseRotation(); } // 一直讀不到：重新判斷畫面方向、重新對位手牌
-    else if (n >= 4 && handUnsure >= 3 && ++alignCount % 10 === 0) alignHand();
-    simpleStatus(n);
+    liveStep();
   }
+  function liveStep() {
+    var rec = recognizeAndApply(true);
+    var n = handCount(rec);
+    badFrames = n >= 4 ? 0 : badFrames + 1;
+    if (n >= 6 && !GEO.found) GEO.found = true; // 手牌讀得出來，就表示牌桌位置是對的
+    // 一直讀不到手牌：重新找牌桌（視窗被移動、縮放、換方向時）
+    if (badFrames > 0 && badFrames % 6 === 0) { if (stream) chooseRotation(); else calibrate(); }
+    simpleStatus(n);
+    return n;
+  }
+
+  // ---------- 畫面上的框（進階） ----------
   function drawView() {
     if (!frame.width) { view.width = 10; view.height = 10; return; }
     var W = Math.min(view.parentElement.clientWidth || 900, 1400);
@@ -432,14 +552,15 @@
     view.width = W; view.height = Math.round(frame.height * sc);
     vctx.drawImage(frame, 0, 0, view.width, view.height);
     Object.keys(CFG.regions).forEach(function (k) {
-      var r = CFG.regions[k]; if (!r.w) return;
+      var r = CFG.regions[k];
       if (r.stack) {
         vctx.strokeStyle = k === curRegion ? '#ff2d55' : 'rgba(255,200,0,.9)'; vctx.lineWidth = k === curRegion ? 2 : 1;
-        cellRects(r).forEach(function (c) { vctx.strokeRect(c.x * view.width, c.y * view.height, c.w * view.width, c.h * view.height); });
-        if (lastRec[k]) lastRec[k].forEach(function (cell) { if (cell.low && cell.l !== LBL_E) { vctx.strokeStyle = '#ff9500'; vctx.lineWidth = 2; vctx.strokeRect(cell.x * view.width, cell.y * view.height, cell.w * view.width, cell.h * view.height); } });
+        cellRects(r, k).forEach(function (c) { vctx.strokeRect(c.x * view.width, c.y * view.height, c.w * view.width, c.h * view.height); });
         return;
       }
-      var x = r.x * view.width, y = r.y * view.height, w = r.w * view.width, h = r.h * view.height;
+      if (!r.w) return;
+      var m = mapRect({ x: r.x, y: r.y, w: r.w, h: r.h }, k);
+      var x = m.x * view.width, y = m.y * view.height, w = m.w * view.width, h = m.h * view.height;
       vctx.strokeStyle = k === curRegion ? '#ff2d55' : 'rgba(0,200,255,.8)';
       vctx.lineWidth = k === curRegion ? 2.5 : 1.2;
       vctx.strokeRect(x, y, w, h);
@@ -447,16 +568,17 @@
       for (var i = 1; i < r.cols; i++) { vctx.beginPath(); vctx.moveTo(x + w * i / r.cols, y); vctx.lineTo(x + w * i / r.cols, y + h); vctx.stroke(); }
       for (var j = 1; j < r.rows; j++) { vctx.beginPath(); vctx.moveTo(x, y + h * j / r.rows); vctx.lineTo(x + w, y + h * j / r.rows); vctx.stroke(); }
       if (k === curRegion) { vctx.fillStyle = '#ff2d55'; vctx.font = '12px sans-serif'; vctx.fillText(labelOf(k), x + 2, y - 3 > 10 ? y - 3 : y + 12); }
-      if (lastRec[k]) lastRec[k].forEach(function (cell) {
-        if (cell.low) { vctx.strokeStyle = '#ff9500'; vctx.lineWidth = 2; vctx.strokeRect(cell.x * view.width, cell.y * view.height, cell.w * view.width, cell.h * view.height); }
-      });
+    });
+    Object.keys(lastRec).forEach(function (k) {
+      var cells = lastRec[k]; if (!Array.isArray(cells)) return;
+      cells.forEach(function (cell) { if (cell.low && cell.l !== LBL_E) { vctx.strokeStyle = '#ff9500'; vctx.lineWidth = 2; vctx.strokeRect(cell.x * view.width, cell.y * view.height, cell.w * view.width, cell.h * view.height); } });
     });
     renderPreview();
   }
   function labelOf(k) { return DEF_BY[k] ? DEF_BY[k][1] : k; }
   function groupOf(k) { return DEF_BY[k] ? DEF_BY[k][6] : 'tile'; }
 
-  // 拖曳畫框／點格子標範本
+  // 拖曳畫框／點格子標範本（畫的框會換回原生座標存起來）
   var drag = null;
   function evPos(e) { var b = view.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height }; }
   view.addEventListener('pointerdown', function (e) {
@@ -468,42 +590,47 @@
   view.addEventListener('pointermove', function (e) {
     if (!drag) return;
     var p = evPos(e), r = CFG.regions[curRegion];
-    if (r.stack) { r.x0 = p.x; r.y0 = p.y; drawView(); return; }
-    r.x = Math.min(drag.x0, p.x); r.y = Math.min(drag.y0, p.y); r.w = Math.abs(p.x - drag.x0); r.h = Math.abs(p.y - drag.y0);
+    if (r.stack) { var u = unmapRect({ x: p.x, y: p.y, w: 0, h: 0 }, curRegion); r.x0 = u.x; r.y0 = u.y; drawView(); return; }
+    var n = unmapRect({ x: Math.min(drag.x0, p.x), y: Math.min(drag.y0, p.y), w: Math.abs(p.x - drag.x0), h: Math.abs(p.y - drag.y0) }, curRegion);
+    r.x = n.x; r.y = n.y; r.w = n.w; r.h = n.h;
     drawView();
   });
   view.addEventListener('pointerup', function () { if (drag) { drag = null; save(); drawView(); } });
 
-  // 每一格的位置，依「那一家的打牌順序」排好
-  function cellRects(r) {
+  // 每一格的位置（已換算到目前畫面），依「那一家的打牌順序」排好
+  function cellRects(r, key) {
     if (r.stack) {
       var res = [];
       for (var j = 0; j < r.rows; j++) for (var k = 0; k < r.cols; k++) {
-        res.push({ x: r.x0 + k * r.sx + j * (r.cols * r.sx + r.gx), y: r.y0 + k * r.sy + j * (r.cols * r.sy + r.gy), w: r.tw, h: r.th, r: j, c: k, order: j * 10 + k });
+        res.push(mapRect({ x: r.x0 + k * r.sx + j * (r.cols * r.sx + r.gx), y: r.y0 + k * r.sy + j * (r.cols * r.sy + r.gy), w: r.tw, h: r.th, r: j, c: k, order: j * 10 + k }, key));
       }
       return res;
     }
     var out = [], ord = r.order || 'lr-tb', rl = ord.indexOf('rl') === 0, bt = ord.indexOf('bt') > 0;
     var cw = r.w / r.cols, ch = r.h / r.rows;
-    for (var i = 0; i < r.rows; i++) for (var j = 0; j < r.cols; j++) {
-      var rr = bt ? r.rows - 1 - i : i, cc = rl ? r.cols - 1 - j : j;
-      out.push({ x: r.x + j * cw, y: r.y + i * ch, w: cw, h: ch, r: i, c: j, order: rr * 1000 + cc });
+    for (var i = 0; i < r.rows; i++) for (var j2 = 0; j2 < r.cols; j2++) {
+      var rr = bt ? r.rows - 1 - i : i, cc = rl ? r.cols - 1 - j2 : j2;
+      out.push(mapRect({ x: r.x + j2 * cw, y: r.y + i * ch, w: cw, h: ch, r: i, c: j2, order: rr * 1000 + cc }, key));
     }
     out.sort(function (a, b) { return a.order - b.order; });
     return out;
   }
   function labelAt(p) {
     var r = CFG.regions[curRegion];
-    if (!r.w) { alert('這個區域還沒畫框'); return; }
-    var cells = cellRects(r), hit = null;
+    if (!r.stack && !r.w) { alert('這個區域還沒畫框'); return; }
+    var cells = cellRects(r, curRegion), hit = null;
     cells.forEach(function (c) { if (p.x >= c.x && p.x < c.x + c.w && p.y >= c.y && p.y < c.y + c.h) hit = c; });
     if (!hit) { alert('請點在「' + labelOf(curRegion) + '」的框裡面'); return; }
     var feat = features(hit, r.rot), grp = groupOf(curRegion);
     openPicker('這格是什麼？（存成範本）', function (t) {
-      CFG.templates.push({ l: t, k: grp, g: feat.g, c: feat.c });
-      save(); $('#tplCount').textContent = CFG.templates.length;
+      addUserTemplate({ l: t, k: grp, g: feat.g, c: feat.c });
       renderPreview();
     }, { special: true, digits: grp === 'digit' });
+  }
+  function addUserTemplate(t) {
+    t = { l: t.l, k: t.k, g: t.g.map(function (v) { return Math.round(v * 1000) / 1000; }), c: t.c };
+    CFG.userTemplates.push(t); CFG.templates.push(t); save();
+    $('#tplCount').textContent = CFG.templates.length;
   }
 
   // ---------- 特徵與比對 ----------
@@ -532,7 +659,7 @@
     mean /= n;
     var n2 = 0; for (i = 0; i < n; i++) { g[i] -= mean; n2 += g[i] * g[i]; }
     var nn = Math.sqrt(n2) || 1, std = Math.sqrt(n2 / n);
-    for (i = 0; i < n; i++) g[i] = Math.round(g[i] / nn * 1000) / 1000;
+    for (i = 0; i < n; i++) g[i] = g[i] / nn;
     // 顏色：每塊 RGB 除以整格平均亮度 → 畫面變暗也不受影響
     var c = [], lm = mean || 1;
     for (var by = 0; by < 4; by++) for (var bx = 0; bx < 3; bx++) {
@@ -546,13 +673,29 @@
     fc.putImageData(img, 0, 0);
     return { g: g, c: c, std: std, mean: mean };
   }
+  // 顏色比對用「色差方向」：把每塊的 (R−G, B−G) 依整體大小正規化。
+  // 錄影（畫面偏暗）和直接分享（畫面亮）只差一個倍數，正規化後一樣。
+  function chromaOf(c) {
+    if (c.q) return c.q;
+    var v = new Float32Array(24), s = 0;
+    for (var i = 0; i < 12; i++) { v[2 * i] = c[3 * i] - c[3 * i + 1]; v[2 * i + 1] = c[3 * i + 2] - c[3 * i + 1]; s += v[2 * i] * v[2 * i] + v[2 * i + 1] * v[2 * i + 1]; }
+    var rms = Math.sqrt(s / 24), k = 1 / Math.max(rms, SIMW.floor);
+    for (i = 0; i < 24; i++) v[i] *= k;
+    return v;
+  }
+  var SIMW = { mode: 1, w: 0.2, floor: 0.03, w0: 1.2 };
   function similarity(a, t) {
     var dot = 0; for (var i = 0; i < a.g.length; i++) dot += a.g[i] * t.g[i];
-    var cd = 0; for (i = 0; i < a.c.length; i++) cd += Math.abs(a.c[i] - t.c[i]);
-    cd /= a.c.length;
-    return dot - 1.2 * cd;
+    if (SIMW.mode === 2) return dot;
+    if (SIMW.mode === 0) {
+      var cd = 0; for (i = 0; i < a.c.length; i++) cd += Math.abs(a.c[i] - t.c[i]);
+      return dot - SIMW.w0 * cd / a.c.length;
+    }
+    var qa = a.q || (a.q = chromaOf(a.c)), qt = t.q || (t.q = chromaOf(t.c)), d2 = 0;
+    for (i = 0; i < 24; i++) d2 += Math.abs(qa[i] - qt[i]);
+    return dot - SIMW.w * d2 / 24;
   }
-  var GROUP_LABELS = { tile: null, flow: [LBL_F, LBL_E], digit: null, wind: [27, 28, 29, 30] };
+  var omUseTiles = { om1: false, om2: true, om3: false }; // 對家的副露是正面倒放，轉 180° 後可以直接用一般牌的範本
   function classify(f, grp) {
     var byLabel = {}, any = false;
     CFG.templates.forEach(function (t) {
@@ -565,71 +708,105 @@
     if (!any) return grp.indexOf('om') === 0 ? { l: -1, s: 0, low: true } : { l: LBL_E, s: 0, low: true, none: true };
     var best = -9, bl = LBL_E, second = -9;
     Object.keys(byLabel).forEach(function (l) { var s = byLabel[l]; if (s > best) { second = best; best = s; bl = +l; } else if (s > second) second = s; });
-    var thr = +$('#thr').value, mg = 0.03;
+    var thr = +$('#thr').value || 0.55, mg = 0.03;
     if (grp === 'digit') { thr = Math.min(thr, 0.35); mg = 0.12; }
     if (grp === 'wind') { thr = Math.min(thr, 0.4); mg = 0.1; }
-    if (grp.indexOf('om') === 0) { thr = Math.max(thr, 0.8); mg = 0.06; }
-    return { l: bl, s: best, low: best < thr || (best - second < mg && Object.keys(byLabel).length > 1), eSim: (LBL_E in byLabel) ? byLabel[LBL_E] : -9 };
+    if (grp.indexOf('om') === 0) { thr = Math.max(thr, 0.72); mg = 0.06; }
+    return { l: bl, s: best, low: best < thr || (best - second < mg && Object.keys(byLabel).length > 1) };
   }
 
   var lastRec = {}, tableLum = 0;
-  var omUseTiles = { om1: false, om2: true, om3: false }; // 對家的副露是正面倒放，轉 180° 後可以直接用一般牌的範本
-  function measureTable() { // 桌面中間一小塊的亮度，當作「空位」的基準
-    var x = Math.round(1150 / NW * frame.width), y = Math.round(1900 / NH * frame.height), w = Math.max(1, Math.round(100 / NW * frame.width)), h = Math.max(1, Math.round(60 / NH * frame.height));
-    var d = fctx.getImageData(x, y, w, h).data, s = 0;
-    for (var i = 0; i < d.length; i += 4) s += (d[i] + d[i + 1] + d[i + 2]) / 3;
-    tableLum = s / (w * h);
-  }
-  function tileFrac(cell) {
+  function pxRect(cell) {
     var x = Math.round(cell.x * frame.width), y = Math.round(cell.y * frame.height), w = Math.max(1, Math.round(cell.w * frame.width)), h = Math.max(1, Math.round(cell.h * frame.height));
-    if (x < 0 || y < 0 || x + w > frame.width || y + h > frame.height) return 0;
-    var d = fctx.getImageData(x, y, w, h).data, n = 0;
+    if (x < 0 || y < 0 || x + w > frame.width || y + h > frame.height) return null;
+    return { x: x, y: y, w: w, h: h };
+  }
+  var tableRGB = [0, 0, 0];
+  function measureTable() { // 桌面中間一小塊的亮度，當作「空位」的基準
+    var p = pxRect(mapRect({ x: 1150 / NW, y: 1900 / NH, w: 100 / NW, h: 60 / NH })); if (!p) return;
+    var d = fctx.getImageData(p.x, p.y, p.w, p.h).data, s = 0, r = 0, g = 0, b = 0;
+    for (var i = 0; i < d.length; i += 4) { s += (d[i] + d[i + 1] + d[i + 2]) / 3; r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+    var n = p.w * p.h;
+    tableLum = s / n; tableRGB = [r / n, g / n, b / n];
+  }
+  function tileFrac(cell) { // 這格有多少是「白白的牌面」（比桌面亮、沒什麼顏色）
+    var p = pxRect(cell); if (!p) return 0;
+    var d = fctx.getImageData(p.x, p.y, p.w, p.h).data, n = 0;
     for (var i = 0; i < d.length; i += 4) {
       var r = d[i], g = d[i + 1], b = d[i + 2];
       if ((r + g + b) / 3 > tableLum * 1.12 && Math.abs(r - g) < 14 && Math.abs(g - b) < 16) n++;
     }
-    return n / (w * h);
+    return n / (p.w * p.h);
   }
-  function anchorStack(r) {
-    if (r._x0 == null) { r._x0 = r.x0; r._y0 = r.y0; }
-    var t = r.track, N = 100, best = null, run = false, offs = [-30, -18, -6, 6].map(function (o) { return o / NW; });
-    for (var i = 0; i <= N; i++) {
-      var hit = false;
-      for (var q = 0; q < offs.length; q++) {
-        var ax = t[0] + (t[2] - t[0]) * i / N + offs[q], ay = t[1] + (t[3] - t[1]) * i / N, sum = 0, ok = true;
-        for (var k = 0; k < 3; k++) { var f = tileFrac({ x: ax + k * r.sx + r.tw * 0.15, y: ay + k * r.sy + r.th * 0.15, w: r.tw * 0.7, h: r.th * 0.7 }); sum += f; if (f < 0.3) ok = false; }
-        if (ok) { hit = true; if (!best || sum > best.sum) best = { sum: sum, x: ax, y: ay }; }
-      }
-      if (hit) run = true; else if (run) break; // 只看第一組（最靠起點），取對得最準的位置
+  function nat(x, y, w, h) { return { x: x / NW, y: y / NH, w: w / NW, h: h / NH }; }
+
+  var SHIFT_H = [[0, 0], [-0.12, 0], [0.12, 0], [-0.24, 0], [0.24, 0]];
+  var SHIFT_2D = [[0, 0], [-0.15, 0], [0.15, 0], [0, -0.15], [0, 0.15], [-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]];
+  function readCell(cell, rot, grp, shifts) {
+    var best = null;
+    for (var i = 0; i < shifts.length; i++) {
+      if (i > 0 && best && !best.low && shifts === SHIFT_2D) break; // 小格子：正中間讀得清楚就不再挪動
+      var cc = { x: cell.x + shifts[i][0] * cell.w, y: cell.y + shifts[i][1] * cell.h, w: cell.w, h: cell.h };
+      var ff = features(cc, rot);
+      var c = ((grp === 'tile' || grp === 'flow') && ff.std < 7) ? { l: LBL_E, s: 1, low: false } : classify(ff, grp);
+      c.f = ff;
+      if (!best || c.s > best.s) best = c;
+      if (c.s > 0.9 && !c.low) break;
     }
-    // 格子位置不動（固定格子認得出牌時最準）；這裡只記下「沿著牌牆有沒有看到一組副露」，固定格子沒看到時用來補一組看不清的
-    r.x0 = r._x0; r.y0 = r._y0; r._found = !!best;
+    return best;
   }
-  function readRegion(k) {
-    var r = CFG.regions[k]; if (!r || !r.w) return null;
+  function readRegion(k, quick) {
+    var r = CFG.regions[k]; if (!r) return null;
     var grp = groupOf(k);
     if (grp === 'dealer') return null;
-    if (r.stack && r.track) anchorStack(r);
-    // 手牌區：有牌被點起來時整排會左右移一點，所以左右各試幾個位置
-    var shifts = (k === 'hand' || k === 'drawn' || k === 'melds0') ? [0, -0.12, 0.12, -0.24, 0.24] : [0];
-    return cellRects(r).map(function (cell) {
-      var best = null;
-      for (var i = 0; i < shifts.length; i++) {
-        var cc = { x: cell.x + shifts[i] * cell.w, y: cell.y, w: cell.w, h: cell.h };
-        var ff = features(cc, r.rot);
-        // 幾乎沒有明暗變化的格子就是空的（桌面、牌的底邊）
-        var om = grp.indexOf('om') === 0, c;
-        if (om) {
-          // 對手副露：先看這格是不是一張白白的牌（比桌面亮、沒什麼顏色），有牌才去認是哪張
-          if (tileFrac(cc) < 0.3) c = { l: LBL_E, s: 1, low: false };
-          else { c = classify(ff, grp); if (c.l === LBL_E || c.low) c = { l: -1, s: 0, low: true }; }
-        } else c = ((grp === 'tile' || grp === 'flow') && ff.std < 7) ? { l: LBL_E, s: 1, low: false } : classify(ff, grp);
-        if (!best || c.s > best.s) best = c;
-        if (c.s > 0.9 && !c.low) break;
-        if (shifts.length === 1) break;
-      }
-      return { l: best.l, s: best.s, low: best.low, x: cell.x, y: cell.y, w: cell.w, h: cell.h, r: cell.r, c: cell.c };
+    if (r.stack) return readStack(k);
+    if (!r.w) return null;
+    var shifts = quick ? [[0, 0]] : HAND_KEYS[k] ? SHIFT_H : (grp === 'wind' || grp === 'digit') ? SHIFT_2D : [[0, 0]];
+    return cellRects(r, k).map(function (cell) {
+      var b = readCell(cell, r.rot, grp, shifts);
+      return { l: b.l, s: b.s, low: b.low, x: cell.x, y: cell.y, w: cell.w, h: cell.h, r: cell.r, c: cell.c, f: { g: b.f.g, c: b.f.c } };
     });
+  }
+  // 對手的吃碰槓：一組一組往下讀；第 3 張後面本來是空隙，被蓋住就是槓（4 張）
+  function readStack(k) {
+    var r = CFG.regions[k], grp = groupOf(k), out = [], groups = [];
+    var sx = r.x0, sy = r.y0;
+    for (var j = 0; j < 4; j++) {
+      var res = [];
+      for (var q = 0; q < 3; q++) {
+        var mc = mapRect({ x: sx + q * r.sx, y: sy + q * r.sy, w: r.tw, h: r.th }, k), c;
+        if (tileFrac(mc) < 0.3) c = { l: LBL_E, s: 1, low: false, f: null };
+        else { c = readCell(mc, r.rot, grp, [[0, 0]]); if (c.l === LBL_E || c.low) c = { l: -1, s: c.s, low: true, f: c.f }; }
+        res.push({ l: c.l, s: c.s, low: c.low, x: mc.x, y: mc.y, w: mc.w, h: mc.h, r: j, c: q, f: c.f ? { g: c.f.g, c: c.f.c } : null });
+      }
+      var occ = res.filter(function (c) { return c.l !== LBL_E; }).length;
+      out = out.concat(res);
+      if (occ < 2) break;
+      // 槓只在對家那排（平放一列、組與組之間有明顯空隙）判斷；上家、下家斜疊的牌互相遮住，空隙看不準
+      var gv = 0, kong = false;
+      if (k === 'melds2') {
+        gv = tileFrac(mapRect({ x: sx + 2.5 * r.sx + 0.5 * r.gx + r.tw * 0.4, y: sy + 2.5 * r.sy + 0.5 * r.gy + r.th * 0.35, w: r.tw * 0.2, h: r.th * 0.3 }, k));
+        kong = gv > 0.55;
+      }
+      groups.push({ kong: kong, gap: gv });
+      var n = kong ? 4 : 3;
+      sx += n * r.sx + r.gx; sy += n * r.sy + r.gy;
+    }
+    out.groups = groups;
+    if (!groups.length && r.track) out.found = anchorStack(r, k);
+    return out;
+  }
+  // 上家的副露放在牌牆尾端，位置會跟著牌牆長短移動：固定位置沒看到時，沿著牌牆找有沒有一組
+  function anchorStack(r, k) {
+    var t = r.track, N = 100, offs = [-30, -18, -6, 6];
+    for (var i = 0; i <= N; i++) {
+      for (var q = 0; q < offs.length; q++) {
+        var ax = t[0] + (t[2] - t[0]) * i / N + offs[q] / NW, ay = t[1] + (t[3] - t[1]) * i / N, ok = true;
+        for (var kk = 0; kk < 3 && ok; kk++) if (tileFrac(mapRect({ x: ax + kk * r.sx + r.tw * 0.15, y: ay + kk * r.sy + r.th * 0.15, w: r.tw * 0.7, h: r.th * 0.7 }, k)) < 0.3) ok = false;
+        if (ok) return true;
+      }
+    }
+    return false;
   }
   function recognize() {
     var out = {};
@@ -645,7 +822,7 @@
         if (sc > bestScore + 0.02) { bestScore = sc; bestM = m; }
       }
       out.hand = out.hand.slice(3 * bestM);
-      out.melds0 = out.melds0.slice(0, 3 * bestM);
+      out.melds0 = out.melds0.slice(0, 4 * bestM); // 槓有 4 張
       out.hand.forEach(function (c) { c.low = c.low && c.l !== LBL_E; });
     }
     out._m = bestM;
@@ -673,26 +850,23 @@
     }
     return melds;
   }
-  // 對手的副露：每組 3 格，至少 2 格有牌就算一組；3 張都認得才知道是什麼
   function parseStack(cells) {
-    var groups = {}, out = [];
-    cells.forEach(function (c) { (groups[c.r] = groups[c.r] || []).push(c); });
-    for (var j = 0; j < 4; j++) {
-      var g = groups[j] || [];
-      var occ = g.filter(function (c) { return c.l !== LBL_E; });
-      if (occ.length < 2) break;
-      var t = occ.filter(function (c) { return !c.low && c.l >= 0 && c.l < 34; }).map(function (c) { return c.l; });
-      var m = { type: 'pon', tile: null };
+    var out = [], groups = cells.groups || [];
+    for (var j = 0; j < groups.length; j++) {
+      var g = cells.filter(function (c) { return c.r === j; });
+      var t = g.filter(function (c) { return !c.low && c.l >= 0 && c.l < 34; }).map(function (c) { return c.l; });
+      var kong = groups[j].kong, m = { type: kong ? 'mkong' : 'pon', tile: null };
       if (t.length === 3) {
         var s2 = t.slice().sort(function (a, b) { return a - b; });
-        if (s2[0] === s2[2]) m = { type: 'pon', tile: s2[0] };
+        if (s2[0] === s2[2]) m = { type: kong ? 'mkong' : 'pon', tile: s2[0] };
         else if (s2[0] < 27 && MJ.suitOf(s2[0]) === MJ.suitOf(s2[2]) && s2[1] === s2[0] + 1 && s2[2] === s2[0] + 2) m = { type: 'chi', tile: s2[0] };
-      } else if (t.length === 2 && t[0] === t[1]) m = { type: 'pon', tile: t[0] };
+      } else if (t.length === 2 && t[0] === t[1]) m = { type: kong ? 'mkong' : 'pon', tile: t[0] };
       out.push(m);
     }
+    if (!out.length && cells.found) out.push({ type: 'pon', tile: null });
     return out;
   }
-  // 牌河只會「往後加」；被特效擋住、讀不準的格子沿用舊的
+  // 牌河只會「往後加」；被特效擋住、讀不準的格子先留空，之後看得到再補
   function mergeRiver(old, cells) {
     var res = old.slice();
     for (var i = 0; i < cells.length; i++) {
@@ -713,52 +887,67 @@
   // 莊家：看哪一家旁邊有紅色的「莊」字圖示
   function redFrac(k) {
     var r = CFG.regions[k]; if (!r || !r.w || !frame.width) return 0;
-    var x = Math.round(r.x * frame.width), y = Math.round(r.y * frame.height), w = Math.max(1, Math.round(r.w * frame.width)), h = Math.max(1, Math.round(r.h * frame.height));
-    var d = fctx.getImageData(x, y, w, h).data, n = 0;
+    var p = pxRect(mapRect({ x: r.x, y: r.y, w: r.w, h: r.h })); if (!p) return 0;
+    var d = fctx.getImageData(p.x, p.y, p.w, p.h).data, n = 0;
     for (var i = 0; i < d.length; i += 4) if (d[i] - d[i + 1] > 45 && d[i] > 90) n++;
-    return n / (w * h);
+    return n / (p.w * p.h);
   }
-  function detectDealer() {
-    var best = -1, bv = 0.15;
-    for (var s = 0; s < 4; s++) { var v = redFrac('dealer' + s); if (v > bv) { bv = v; best = s; } }
-    return best;
+  function detectDealer() { // 最紅的那一家，而且要明顯比其他家紅
+    var v = [0, 1, 2, 3].map(function (s) { return redFrac('dealer' + s); });
+    var best = 0; for (var s = 1; s < 4; s++) if (v[s] > v[best]) best = s;
+    var second = Math.max.apply(null, v.filter(function (x, i) { return i !== best; }));
+    return v[best] > 0.05 && v[best] > 3 * second + 0.01 ? best : -1;
   }
-  var pendingDealer = false;
+  // 對手的花：對家是倒放的一排小牌（一張一張數）；上家、下家是平放在牌牆尾端的小牌（疊在一起，只能看出有沒有）
+  function oppFlowers() {
+    var res = [0, 0, 0, 0], n = 0;
+    for (var k = 0; k < 8; k++) { if (tileFrac(mapRect(nat(1550 - 40 * k, 1624, 28, 18))) > 0.35) n++; else break; }
+    res[2] = n;
+    res[3] = tileFrac(mapRect(nat(630, 1655, 90, 75))) > 0.06 ? 1 : 0;
+    res[1] = tileFrac(mapRect(nat(1990, 2112, 65, 48))) > 0.08 ? 1 : 0;
+    return res;
+  }
+
+  var pendingDealer = false, dealerSeen = false, prevDealer = null, streakPending = false;
   var RAW = [[], [], [], []]; // 牌河原始位置（被擋住讀不到的格子先留 null）
-  var meldSeen = [0, 0, 0, 0], lastHandKey = '', handUnsure = 0;
+  var meldSeen = [0, 0, 0, 0], lastHandKey = '', handUnsure = 0, overTiles = [], wallSeen = false, wallCand = null, wallCandN = 0;
+  var lastHand = [], lastDrawn = null, lastOpp = [null, [], [], []];
   function recognizeAndApply(quiet) {
     if (!frame.width) { if (!quiet) alert('還沒有畫面'); return; }
-    if (!CFG.templates.length) { if (!quiet) alert('還沒有任何範本：請先切到「標範本」，點格子告訴我那是哪張牌。'); return; }
     $('#demoNote').style.display = 'none';
     var rec = recognize();
-    var ns = JSON.parse(JSON.stringify(S)), lows = 0, notes = [];
+    var ns = JSON.parse(JSON.stringify(S)), lows = 0;
     // 新的一局：牌河全空、剩餘牌數變多
     var wall = readNumber(rec.wall);
     var allEmpty = [0, 1, 2, 3].every(function (s) { var c = rec['disc' + s]; return c && c.every(function (x) { return x.l === LBL_E && !x.low; }); });
     if (allEmpty && wall != null && wall > S.wallLeft + 8) {
+      handEndSummary();
       RAW = [[], [], [], []]; meldSeen = [0, 0, 0, 0];
+      prevDealer = dealerSeen ? S.dealer : null; dealerSeen = false; streakPending = prevDealer != null;
       ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims;
       pendingDealer = true; addLog('—— 新的一局 ——');
     }
-    // 畫面是不是正常的牌桌（手牌讀得清楚、剩餘牌數讀得到）；結算、動畫時不更新對手副露
-    var tableOK = wall != null && rec.hand && rec.hand.every(function (c) { return !c.low; });
-    // 手牌：有讀不準的格子就先不更新（可能被特效擋住或正在抬起）
+    var handCells = rec.hand || [], handLow = handCells.filter(function (c) { return c.low; }).length;
+    var handGood = handCells.filter(function (c) { return c.l < 34 && !c.low; }).length;
+    // 正常的牌桌畫面（看得到牌數、手牌大多讀得清楚）；結算、動畫時不更新對手副露和花
+    var tableOK = GEO.found !== false && wall != null && handGood >= Math.max(1, handCells.filter(function (c) { return c.l !== LBL_E; }).length - 2);
+    // 手牌：讀不太準的格子也先用「最像的那張」；有不準的格子時，要連續兩張畫面一樣才更新
     if (rec.hand) {
-      var handLow = rec.hand.filter(function (c) { return c.low; }).length;
       lows += handLow;
-      // 讀不太準的格子也先用「最像的那張」，但要連續兩張畫面讀到一樣的手牌才更新（避免動畫、抬起的牌造成跳動）
-      var guess = rec.hand.filter(function (c) { return c.l < 34 && (!c.low || c.s > 0.3); }).map(function (c) { return c.l; });
+      var guessCells = handCells.filter(function (c) { return c.l < 34 && (!c.low || c.s > 0.3); });
+      var guess = guessCells.map(function (c) { return c.l; });
       var key = guess.join(',') + '|' + (rec._m || 0);
       var stable = key === lastHandKey; lastHandKey = key;
-      if (!quiet || (guess.length >= 4 && handLow <= 4 && stable)) {
+      if (!quiet || (guess.length >= 4 && handLow <= 4 && (handLow === 0 || stable))) {
         ns.hand = guess;
         ns.melds[0] = parseMelds(rec.melds0, rec._m);
-        handUnsure = rec.hand.filter(function (c) { return c.l < 34 && c.low; }).length;
+        handUnsure = guessCells.filter(function (c) { return c.low; }).length;
+        lastHand = guessCells;
       }
     }
     if (rec.drawn) {
       var dc = rec.drawn[0];
-      if (!dc.low || (dc.l < 34 && dc.s > 0.3)) ns.drawn = dc.l < 34 ? dc.l : null; else lows++;
+      if (!dc.low || (dc.l < 34 && dc.s > 0.3)) { ns.drawn = dc.l < 34 ? dc.l : null; lastDrawn = dc.l < 34 ? dc : null; } else lows++;
     }
     for (var s = 0; s < 4; s++) {
       var dk = rec['disc' + s];
@@ -770,52 +959,77 @@
       }
       if (s > 0 && rec['melds' + s] && (!quiet || tableOK)) {
         var om = parseStack(rec['melds' + s]);
-        if (!om.length && CFG.regions['melds' + s]._found) om = [{ type: 'pon', tile: null }];
-        // 一局之內副露只會變多，而且一次最多多一組；要連續兩張畫面都看到才算（避免特效、結算畫面誤判）
-        var okGrow = om.length === ns.melds[s].length || (om.length === ns.melds[s].length + 1 && meldSeen[s] === om.length);
+        // 一局之內副露只會變多，而且一次最多多一組；要連續兩張畫面都看到才算
+        var okGrow = om.length === ns.melds[s].length || (om.length > ns.melds[s].length && meldSeen[s] === om.length);
         meldSeen[s] = om.length;
         if (!quiet || okGrow) {
           ns.melds[s] = om.map(function (m, i) { var old = ns.melds[s][i]; return (m.tile == null && old && old.tile != null) ? old : m; });
+          lastOpp[s] = rec['melds' + s];
         }
       }
-      if (rec['flow' + s]) { // 花只會變多：數讀得很確定的花
-        var fc2 = rec['flow' + s].filter(function (c) { return c.l === LBL_F && !c.low; }).length;
-        ns.flowers[s] = quiet ? Math.max(ns.flowers[s], fc2) : fc2;
+      if (s === 0 && rec.flow0) { // 我的花：數讀得很確定的花，只會變多
+        var fc2 = rec.flow0.filter(function (c) { return c.l === LBL_F && !c.low; }).length;
+        ns.flowers[0] = quiet ? Math.max(ns.flowers[0], fc2) : fc2;
       }
     }
+    if (tableOK) { var ofl = oppFlowers(); for (s = 1; s < 4; s++) ns.flowers[s] = Math.max(ns.flowers[s], ofl[s]); }
     // 剩餘牌數只會變少（新的一局除外）；讀不到時用「上次的數 − 新打出的張數」估
     var newDisc = ns.discards.reduce(function (a, x) { return a + x.length; }, 0) - S.discards.reduce(function (a, x) { return a + x.length; }, 0);
-    if (wall != null && (allEmpty || !quiet || (wall <= S.wallLeft && wall >= S.wallLeft - 8))) ns.wallLeft = wall;
+    // 第一次讀到、或連續兩張畫面讀到一樣的數字，就直接採用（中途才開始分享時）
+    if (wall != null && wall === wallCand) wallCandN++; else wallCandN = 1;
+    wallCand = wall;
+    var wallOK = wall != null && (allEmpty || !quiet || !wallSeen || (wall <= S.wallLeft && wall >= S.wallLeft - 8) || wallCandN >= 4);
+    if (wallOK) { ns.wallLeft = wall; wallSeen = true; }
     else if ($('#autoWall').checked && newDisc > 0) ns.wallLeft = Math.max(0, S.wallLeft - newDisc);
     if (rec.round && !rec.round[0].low) ns.roundWind = rec.round[0].l - 27;
     if (rec.seat && !rec.seat[0].low) ns.seatWind = rec.seat[0].l - 27;
     // 莊家：先看「莊」字圖示；看不到時，用一局開始後第一個打牌的人
-    var dz = detectDealer();
-    if (dz >= 0) { if (dz !== S.dealer) addLog('莊家是 ' + SEATS[dz]); ns.dealer = dz; pendingDealer = false; }
-    else if (pendingDealer && [0, 1, 2, 3].every(function (q) { return !S.discards[q].length; })) {
+    var dz = tableOK || !quiet ? detectDealer() : -1;
+    if (dz >= 0) {
+      if (dz !== S.dealer) addLog('莊家是 ' + SEATS[dz]);
+      ns.dealer = dz; pendingDealer = false; dealerSeen = true;
+    } else if (pendingDealer && [0, 1, 2, 3].every(function (q) { return !S.discards[q].length; })) {
       var first = [0, 1, 2, 3].filter(function (q) { return ns.discards[q].length; });
-      if (first.length === 1 && ns.discards[first[0]].length === 1) { ns.dealer = first[0]; addLog('莊家是 ' + SEATS[first[0]] + '（第一個打牌）'); }
+      if (first.length === 1 && ns.discards[first[0]].length === 1) { ns.dealer = first[0]; dealerSeen = true; addLog('莊家是 ' + SEATS[first[0]] + '（第一個打牌）'); }
       if (first.length) pendingDealer = false;
     }
+    // 連莊：同一家接著當莊就加 1（最多 9），換人當莊就歸零
+    if (streakPending && dealerSeen) {
+      ns.streak = ns.dealer === prevDealer ? Math.min(9, S.streak + 1) : 0;
+      streakPending = false;
+      addLog(ns.streak ? '連莊 ' + ns.streak : '換莊，連莊歸零');
+    }
+    // 檢查：同一張牌看到超過 4 張，表示有地方讀錯
+    var cnt = MJ.zeros();
+    ns.hand.forEach(function (t) { cnt[t]++; }); if (ns.drawn != null) cnt[ns.drawn]++;
+    ns.discards.forEach(function (d) { d.forEach(function (t) { cnt[t]++; }); });
+    ns.melds.forEach(function (ms) { ms.forEach(function (x) { AI.meldTiles(x).forEach(function (t) { cnt[t]++; }); }); });
+    overTiles = []; for (var t = 0; t < 34; t++) if (cnt[t] > 4) overTiles.push(MJ.tname(t));
     diffLog(S, ns);
-    var before = JSON.stringify([S.hand, S.drawn, S.discards, S.melds, S.flowers, S.wallLeft, S.seatWind, S.roundWind]);
-    var after = JSON.stringify([ns.hand, ns.drawn, ns.discards, ns.melds, ns.flowers, ns.wallLeft, ns.seatWind, ns.roundWind]);
+    var before = JSON.stringify([S.hand, S.drawn, S.discards, S.melds, S.flowers, S.wallLeft, S.seatWind, S.roundWind, S.dealer, S.streak]);
+    var after = JSON.stringify([ns.hand, ns.drawn, ns.discards, ns.melds, ns.flowers, ns.wallLeft, ns.seatWind, ns.roundWind, ns.dealer, ns.streak]);
     S = ns;
-    $('#recNote').textContent = '辨識完成' + (lows ? '：有 ' + lows + ' 格不確定（橘框）' + (quiet ? '，先沿用上一次的結果' : '，請到「牌局」點牌修正') : '') + '　' + new Date().toLocaleTimeString();
+    if (!quiet || curPage === 'pRead') $('#recNote').textContent = '辨識完成' + (lows ? '：有 ' + lows + ' 格不確定（橘框）' : '') + '　' + new Date().toLocaleTimeString();
     if (curPage === 'pRead') drawView();
     if (before !== after || !quiet) { renderState(); if ($('#autoAnalyze').checked) scheduleAnalyze(); }
     return rec;
   }
   $('#btnRec').onclick = function () { recognizeAndApply(false); };
+  // 一局結束時，把這局讀到的東西整理進紀錄，方便回頭對帳
+  function handEndSummary() {
+    if (!S.discards.some(function (d) { return d.length; })) return;
+    var gaps = RAW.reduce(function (a, r) { return a + r.filter(function (x) { return x == null; }).length; }, 0);
+    addLog('—— 這局結束 —— 牌河 ' + S.discards.map(function (d, i) { return SEATS[i] + ' ' + d.length + ' 張'; }).join('、') +
+      (gaps ? '；有 ' + gaps + ' 張被擋住沒讀到' : '；牌河完整') + (overTiles.length ? '；可能讀錯：' + overTiles.join('、') : ''));
+  }
 
   function diffLog(a, b) {
     for (var s = 0; s < 4; s++) {
       var oa = a.discards[s], ob = b.discards[s];
       if (ob.length > oa.length && oa.every(function (t, i) { return ob[i] === t; }))
         ob.slice(oa.length).forEach(function (t, k) { addLog('第' + (oa.length + k + 1) + '張 ' + SEATS[s] + ' 打 ' + MJ.tname(t)); });
-      else if (ob.length < oa.length && ob.length) addLog(SEATS[s] + ' 的 ' + MJ.tname(oa[oa.length - 1]) + ' 被拿走（吃碰槓）');
       if (b.melds[s].length > a.melds[s].length)
-        b.melds[s].slice(a.melds[s].length).forEach(function (x) { addLog(SEATS[s] + (x.tile == null ? ' 吃碰了一組（牌看不清，可點「讀牌」標範本）' : ' ' + { chi: '吃', pon: '碰', mkong: '明槓', akong: '暗槓' }[x.type] + ' ' + AI.meldTiles(x).map(MJ.tname).join(''))); });
+        b.melds[s].slice(a.melds[s].length).forEach(function (x) { addLog(SEATS[s] + (x.tile == null ? ' 吃碰了一組（牌看不清，可以在上面點「?」告訴我）' : ' ' + { chi: '吃', pon: '碰', mkong: '槓', akong: '暗槓' }[x.type] + ' ' + AI.meldTiles(x).map(MJ.tname).join(''))); });
       if (b.flowers[s] > a.flowers[s]) addLog(SEATS[s] + ' 補花（共 ' + b.flowers[s] + ' 張）');
     }
     if (b.drawn != null && b.drawn !== a.drawn) addLog('我 摸到 ' + MJ.tname(b.drawn));
@@ -823,14 +1037,15 @@
     if (b.roundWind !== a.roundWind) addLog('圈風：' + WINDS[b.roundWind]);
   }
 
-  function labelText(l) { return l < 34 ? MJ.tname(l) : l === LBL_F ? '花' : l === LBL_B ? '背' : (l >= 40 && l <= 49) ? String(l - 40) : '·'; }
+  function labelText(l) { return l < 34 && l >= 0 ? MJ.tname(l) : l === LBL_F ? '花' : l === LBL_B ? '背' : (l >= 40 && l <= 49) ? String(l - 40) : '·'; }
   // 目前區域的切圖預覽（確認方向對不對）
   function renderPreview() {
     var r = CFG.regions[curRegion], box = $('#preview');
     box.innerHTML = '';
-    if (!r || !r.w || !frame.width) return;
+    if (!r || (!r.stack && !r.w) || !frame.width) return;
     var recs = readRegion(curRegion);
-    cellRects(r).forEach(function (cell, i) {
+    var cells = r.stack ? (recs || []) : cellRects(r, curRegion);
+    cells.forEach(function (cell, i) {
       features(cell, r.rot);
       var c = document.createElement('canvas'); c.width = FW; c.height = FH; c.className = 'pv';
       c.getContext('2d').drawImage(fcan, 0, 0);
@@ -842,70 +1057,128 @@
     });
   }
 
-  // ---------- 簡單模式：一個按鈕＝分享畫面＋自動讀牌＋自動建議 ----------
+  // ---------- 簡單模式：一個按鈕＝分享畫面＋自動讀牌＋自動建議；讀錯的牌點一下就能教它 ----------
+  function teach(cell, grp, title, after) {
+    if (!cell || !cell.f) { alert('這張要等下一次讀到畫面才能修正'); return; }
+    openPicker(title, function (t) {
+      addUserTemplate({ l: t, k: grp, g: cell.f.g, c: cell.f.c });
+      cell.l = t; cell.low = false; cell.s = 1;
+      after(t);
+      alert('記住了：之後會認得這張');
+    }, {});
+  }
   function simpleStatus(n) {
     var el = $('#sStatus'); if (!el) return;
-    if (!stream) { el.textContent = '還沒開始'; return; }
-    if (n >= 4) el.textContent = '讀牌中 ✓' + (handUnsure ? '（手牌有 ' + handUnsure + ' 張不太確定，可到「進階 → 牌局」點牌修正）' : '');
-    else el.textContent = '畫面上找不到手牌：請確認遊戲在下半部視窗、正在牌桌上（大廳、結算畫面時不會讀）';
+    if (!stream) el.textContent = '還沒開始';
+    else if (!GEO.found) el.textContent = '找不到牌桌：請把遊戲開到牌桌畫面（大廳、結算畫面時找不到是正常的）';
+    else if (n < 4) el.textContent = '看到牌桌了，等手牌出現…';
+    else el.textContent = '讀牌中 ✓' + (handUnsure ? '（橘框的牌不太確定，點一下告訴我正確的牌）' : '');
     var h = '';
-    S.hand.forEach(function (t) { h += tileHTML(t, 'smt'); });
-    if (S.drawn != null) h += ' ' + tileHTML(S.drawn, 'smt hl');
+    lastHand.forEach(function (c, i) { h += '<span class="tap" data-hi="' + i + '">' + tileHTML(c.l, 'smt' + (c.low ? ' unsure' : '')) + '</span>'; });
+    if (S.drawn != null) h += ' <span class="tap" data-hd="1">' + tileHTML(S.drawn, 'smt hl' + (lastDrawn && lastDrawn.low ? ' unsure' : '')) + '</span>';
     S.melds[0].forEach(function (x) { h += ' <span class="meld">' + AI.meldTiles(x).map(function (t) { return tileHTML(t, 'smt'); }).join('') + '</span>'; });
     $('#sHand').innerHTML = h || '<span class="muted">（還沒讀到）</span>';
-    $('#sInfo').textContent = '圈風 ' + WINDS[S.roundWind] + '・門風 ' + WINDS[S.seatWind] + '・莊家 ' + SEATS[S.dealer] + '・剩 ' + S.wallLeft + ' 張';
-    if (stream) {
-      // 縮圖上畫出手牌、摸牌、剩餘牌數的框：框沒對準牌，就是位置或大小不對
+    // 對手的吃碰：看不清的牌顯示「?」，點一下就能教
+    var o = '';
+    for (var s = 1; s < 4; s++) {
+      if (!S.melds[s].length && !S.flowers[s]) continue;
+      o += '<span class="oppSeat">' + SEATS[s] + '：';
+      S.melds[s].forEach(function (x, j) {
+        if (x.tile != null) o += '<span class="meld">' + AI.meldTiles(x).map(function (t) { return tileHTML(t, 'smt'); }).join('') + '</span>';
+        else o += '<span class="meld">' + [0, 1, 2].map(function (q) { return '<span class="tap" data-os="' + s + '" data-oj="' + j + '" data-oq="' + q + '"><span class="tile empty smt unsure">?</span></span>'; }).join('') + '</span>';
+      });
+      if (S.flowers[s]) o += ' 花 ' + S.flowers[s];
+      o += '</span>';
+    }
+    $('#sOpp').innerHTML = o;
+    var warn = overTiles.length ? '⚠ ' + overTiles.join('、') + ' 看到超過 4 張，可能有讀錯' : '';
+    $('#sInfo').textContent = '圈風 ' + WINDS[S.roundWind] + '・門風 ' + WINDS[S.seatWind] + '・莊家 ' + SEATS[S.dealer] + (S.streak ? '（連 ' + S.streak + '）' : '') + '・剩 ' + S.wallLeft + ' 張' + (warn ? '　' + warn : '');
+    if (stream && frame.width) {
+      // 縮圖上畫出讀牌的框：框沒對準牌，就是位置或大小不對
       var c = $('#sThumb'), w = 260, hh = Math.round(w * frame.height / Math.max(1, frame.width)); c.width = w; c.height = hh;
       var x = c.getContext('2d'); x.drawImage(frame, 0, 0, w, hh);
       ['hand', 'drawn', 'wall', 'seat', 'disc0', 'disc1', 'disc2', 'disc3'].forEach(function (k) {
         var r = CFG.regions[k]; if (!r || !r.w) return;
+        var m = mapRect({ x: r.x, y: r.y, w: r.w, h: r.h }, k);
         x.strokeStyle = k === 'hand' ? '#ff2d55' : '#00c8ff'; x.lineWidth = k === 'hand' ? 2 : 1;
-        x.strokeRect(r.x * w, r.y * hh, r.w * w, r.h * hh);
+        x.strokeRect(m.x * w, m.y * hh, m.w * w, m.h * hh);
       });
-      var vw = video.videoWidth, vh = video.videoHeight;
-      $('#sDiag').textContent = '分享畫面 ' + vw + '×' + vh + '・轉向 ' + ({ 0: '不轉', 1: '順時針 90°', '-1': '逆時針 90°' })[rotDir] + '・讀到 ' + n + ' 張手牌・' + new Date().toLocaleTimeString();
+      $('#sDiag').textContent = '分享畫面 ' + video.videoWidth + '×' + video.videoHeight + '・轉向 ' + ({ 0: '不轉', 1: '順時針 90°', '-1': '逆時針 90°' })[rotDir] +
+        (GEO.found ? '・牌桌大小 ' + Math.round(GEO.s * 100) + '%' : '・找不到牌桌') + '・讀到 ' + n + ' 張手牌・' + new Date().toLocaleTimeString();
     }
   }
+  $('#sHand').addEventListener('click', function (e) {
+    var el = e.target.closest('[data-hi],[data-hd]'); if (!el) return;
+    if (el.dataset.hd) {
+      teach(lastDrawn, 'tile', '摸到的這張是什麼？', function (t) { S.drawn = t; renderState(); scheduleAnalyze(); simpleStatus(lastHand.length); });
+      return;
+    }
+    var i = +el.dataset.hi, cell = lastHand[i];
+    teach(cell, 'tile', '這張手牌是什麼？', function () {
+      S.hand = lastHand.map(function (c) { return c.l; }); lastHandKey = '';
+      renderState(); scheduleAnalyze(); simpleStatus(lastHand.length);
+    });
+  });
+  $('#sOpp').addEventListener('click', function (e) {
+    var el = e.target.closest('[data-os]'); if (!el) return;
+    var s = +el.dataset.os, j = +el.dataset.oj, q = +el.dataset.oq;
+    var cells = lastOpp[s] || [], cell = cells.filter(function (c) { return c.r === j && c.c === q; })[0];
+    teach(cell, groupOf('melds' + s), SEATS[s] + '吃碰的這張是什麼？', function (t) {
+      // 三張都知道了就補上這組
+      var g = cells.filter(function (c) { return c.r === j; });
+      var known = g.filter(function (c) { return c.l >= 0 && c.l < 34 && !c.low; }).map(function (c) { return c.l; }).sort(function (a, b) { return a - b; });
+      if (known.length === 3) {
+        if (known[0] === known[2]) S.melds[s][j] = { type: 'pon', tile: known[0] };
+        else if (known[0] < 27 && known[1] === known[0] + 1 && known[2] === known[0] + 2) S.melds[s][j] = { type: 'chi', tile: known[0] };
+      } else if (known.length === 2 && known[0] === known[1]) S.melds[s][j] = { type: 'pon', tile: known[0] };
+      renderState(); scheduleAnalyze(); simpleStatus(lastHand.length);
+    });
+  });
   $('#sStart').onclick = async function () {
     if (stream) { stopShare(); $('#sStart').textContent = '開始'; simpleStatus(0); return; }
     $('#autoAnalyze').checked = true;
-    MJDEBUG.reset(); renderState(); // 清掉示範牌局
+    resetGame(); renderState(); // 清掉示範牌局
     await $('#btnShare').onclick();
     if (!stream) return;
     $('#sStart').textContent = '停止';
     setTimeout(function () { $('#live').checked = true; $('#live').onchange(); }, 900);
   };
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
+  function resetGame() { var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; meldSeen = [0, 0, 0, 0]; overTiles = []; wallSeen = false; wallCand = null; wallCandN = 0; renderLog(); }
 
   // 給自動測試／產生範本用
   window.MJDEBUG = {
     CFG: CFG, loadImage: loadImageToFrame, cellRects: cellRects, features: features, recognize: recognize, recognizeAndApply: recognizeAndApply,
-    tileFrac: function (c) { return tileFrac(c); }, chooseRotationFrom: function (d) { rotDir = d; },
-    featuresCell: function (k, j, kk) { var R = CFG.regions[k], c = cellRects(R).filter(function (x) { return x.r === j && x.c === kk; })[0]; return features(c, R.rot); },
-    featuresAt: function (k, r, c) { var R = CFG.regions[k], cw = R.w / R.cols, ch = R.h / R.rows; return features({ x: R.x + c * cw, y: R.y + r * ch, w: cw, h: ch }, R.rot); },
-    state: function () { return S; }, log: function () { return LOG; }, setState: function (o) { S = o; renderState(); }, reset: function () { S = newState(); LOG = []; RAW = [[], [], [], []]; pendingDealer = true; }
+    redFrac: function (k) { return redFrac(k); }, handEvidence: function () { measureTable(); return handEvidence(); }, calibrate: function () { return calibrate(); }, liveStep: function () { return liveStep(); }, geo: function () { return GEO; }, setGeo: function (g) { GEO = g; RES = { x: 0, y: 0 }; },
+    tileFrac: function (c) { return tileFrac(c); }, oppFlowers: function () { measureTable(); return oppFlowers(); },
+    featuresCell: function (k, j, kk) { var R = CFG.regions[k], c = cellRects(R, k).filter(function (x) { return x.r === j && x.c === kk; })[0]; return features(c, R.rot); },
+    featuresAt: function (k, r, c) { var R = CFG.regions[k], cw = R.w / R.cols, ch = R.h / R.rows; return features(mapRect({ x: R.x + c * cw, y: R.y + r * ch, w: cw, h: ch }, k), R.rot); },
+    state: function () { return S; }, log: function () { return LOG; }, setState: function (o) { S = o; renderState(); }, reset: function () { resetGame(); },
+    simple: function (n) { simpleStatus(n); }, sim: function (a, t) { return similarity(a, t); }, simw: SIMW, clearQ: function () { CFG.templates.forEach(function (t) { delete t.q; }); }
   };
 
   // 範本管理
   $('#tplCount').textContent = CFG.templates.length;
   $('#btnTplList').onclick = function () {
     var cnt = {}; CFG.templates.forEach(function (t) { cnt[t.l] = (cnt[t.l] || 0) + 1; });
-    var missing = [];
-    for (var t = 0; t < 34; t++) if (!cnt[t]) missing.push(MJ.tname(t));
-    alert('共 ' + CFG.templates.length + ' 個範本。\n還沒有範本的牌：' + (missing.join(' ') || '無（34 種都有了）') + '\n數字還沒標：' + (dmiss.join(' ') || '無') + '\n圈風/門風字還沒標：' + (wmiss.join(' ') || '無') + '\n空格範本：' + (cnt[LBL_E] || 0) + '　花：' + (cnt[LBL_F] || 0) + '　牌背：' + (cnt[LBL_B] || 0));
+    var missing = []; for (var t = 0; t < 34; t++) if (!cnt[t]) missing.push(MJ.tname(t));
+    var wmiss = []; for (t = 27; t <= 30; t++) if (!CFG.templates.some(function (x) { return x.k === 'wind' && x.l === t; })) wmiss.push(WINDS[t - 27]);
+    alert('共 ' + CFG.templates.length + ' 個範本（你自己標的 ' + CFG.userTemplates.length + ' 個）。還沒有範本的牌：' + (missing.join(' ') || '無') + '；門風字還沒標：' + (wmiss.join(' ') || '無'));
   };
-  $('#btnTplUndo').onclick = function () { CFG.templates.pop(); save(); $('#tplCount').textContent = CFG.templates.length; };
-  $('#btnTplClear').onclick = function () { if (confirm2('tpl', this, '刪掉全部範本')) { CFG.templates = []; save(); $('#tplCount').textContent = 0; } };
+  $('#btnTplUndo').onclick = function () { if (!CFG.userTemplates.length) { alert('沒有你自己標的範本'); return; } var t = CFG.userTemplates.pop(); var i = CFG.templates.lastIndexOf(t); if (i >= 0) CFG.templates.splice(i, 1); save(); $('#tplCount').textContent = CFG.templates.length; };
+  $('#btnTplClear').onclick = function () { if (confirm2('tpl', this, '刪掉你自己標的範本')) { CFG.userTemplates = []; CFG.templates = DEFAULT_TEMPLATES.slice(); save(); $('#tplCount').textContent = CFG.templates.length; } };
   $('#btnExport').onclick = function () {
-    var txt = JSON.stringify({ regions: CFG.regions, templates: CFG.templates, settings: settingsOf() });
+    var txt = JSON.stringify({ regions: CFG.regions, userTemplates: CFG.userTemplates, settings: settingsOf() });
     $('#cfgText').value = txt; $('#cfgBox').style.display = '';
-    try { var blob = new Blob([txt], { type: 'application/json' }); var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mj-helper-settings.json'; a.click(); } catch (e) { }
     if (navigator.clipboard) navigator.clipboard.writeText(txt).then(function () { alert('設定已複製到剪貼簿（也顯示在下方文字框）'); }, function () { alert('設定顯示在下方文字框，可全選複製'); });
   };
   function importText(txt) {
-      try { var o = JSON.parse(txt); if (o.regions) CFG.regions = o.regions; if (o.templates) CFG.templates = o.templates; applySettings(o.settings); save(); $('#tplCount').textContent = CFG.templates.length; syncRegInputs(); drawView(); renderState(); alert('匯入完成'); }
-      catch (e) { alert('設定格式不對'); }
+    try {
+      var o = JSON.parse(txt);
+      if (o.regions) CFG.regions = o.regions;
+      if (o.userTemplates) { CFG.userTemplates = o.userTemplates; CFG.templates = DEFAULT_TEMPLATES.concat(CFG.userTemplates); }
+      applySettings(o.settings); save(); $('#tplCount').textContent = CFG.templates.length; syncRegInputs(); drawView(); renderState(); alert('匯入完成');
+    } catch (e) { alert('設定格式不對'); }
   }
   $('#impIn').onchange = function () { var f = this.files[0]; if (f) f.text().then(importText); this.value = ''; };
   $('#btnImpText').onclick = function () { importText($('#cfgText').value); };

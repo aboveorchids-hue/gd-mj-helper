@@ -11,6 +11,7 @@
 - `src/ai.js`：進攻模擬（胡到 3 番以上的機率與期望收分）、防守（對手聽牌機率、放槍風險）、綜合分數
 - `src/ui.js`：介面、螢幕分享、讀牌（範本比對）、牌局紀錄
 - `src/shell.html`：頁面版型
-- `src/templates.json`：從錄影切出來的牌、數字、風字範本
+- `src/templates.json`：從錄影和截圖切出來的牌、數字、風字範本
+- `src/ref.json`：錄影畫面下方的灰階縮圖，用來自動找出牌桌在分享畫面裡的位置和大小
 - `build.py`：把 `src/` 組成 `index.html`（`python3 build.py`）
 - `src/test.js`：算番測試（`node src/test.js`）
