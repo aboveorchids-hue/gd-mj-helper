@@ -394,14 +394,14 @@
   function seatDecision(r, s) { return s === 3 ? r.up : r.other; }
   function bannerFor(r, seat) { // seat：誰打的（不知道時給 null）
     var t = tileHTML(r.tile, 'big');
-    var who = seat == null ? '別人打' : SEATS[seat] + '打';
+    var who = seat == null || seat < 0 ? '別人打' : SEATS[seat] + '打';
     if (r.ron && r.ron.ok) return '<div class="banner ron">' + who + ' ' + t + '<span class="bw">胡！</span><span class="bs">' + r.ron.fan + ' 番</span></div>';
-    var d = seat == null ? (r.up.action !== 'pass' ? r.up : r.other) : seatDecision(r, seat);
+    var d = seat == null || seat < 0 ? r.other : seatDecision(r, seat); // 不知道誰打的、或不是上家打的：只能碰槓
     if (!r.pass && r.opts.some(function (x) { return !x.skip; })) return '<div class="banner wait">' + who + ' ' + t + '<span class="bs">還在算…</span></div>';
     if (d.action === 'pass') return '<div class="banner no">' + who + ' ' + t + '<span class="bw">過</span><span class="bs">' + (d.best && d.close ? '（' + ACT[d.best.kind] + '也可以，差不多）' : d.best ? '叫了分數比較低' : '叫了也沒變快') + '</span></div>';
     var b = d.best;
     return '<div class="banner go">' + who + ' ' + t + '<span class="bw">' + ACT[b.kind] + '！</span>' + (b.kind === 'chi' ? '<span class="bs">用 ' + b.use.map(function (x) { return tileHTML(x, 'mid'); }).join('') + '</span>' : '') +
-      (b.discard != null ? '<span class="bs">然後打</span>' + tileHTML(b.discard, 'big') : '') + (seat == null && r.up.action !== r.other.action ? '<span class="bs">（上家打的才能吃）</span>' : '') + (d.close ? '<span class="bs">（跟不叫差不多）</span>' : '') + '</div>';
+      (b.discard != null ? '<span class="bs">然後打</span>' + tileHTML(b.discard, 'big') : '') + (d.close ? '<span class="bs">（跟不叫差不多）</span>' : '') + '</div>';
   }
   function focusRows(rows) { // 遊戲正在問的那張；不然就是剛剛別人打的那張
     var res = [];
@@ -412,12 +412,18 @@
         var u = {}; r.opts.forEach(function (o) { o.use.forEach(function (t) { u[t] = 1; }); });
         var uk = Object.keys(u).sort().join(','), uo = {};
         r.opts.filter(function (o) { return o.kind !== 'chi'; }).forEach(function (o) { o.use.forEach(function (t) { uo[t] = 1; }); });
-        if (uk === lk) res.push({ r: r, seat: Object.keys(uo).sort().join(',') === lk ? null : 3 });
-        else if (Object.keys(uo).sort().join(',') === lk) res.push({ r: r, seat: 1 });
+        // 亮著的牌包含吃要用的牌 → 一定是上家打的；只有碰要用的牌 → 不知道是誰（照只能碰槓算）
+        if (uk === lk) res.push({ r: r, seat: Object.keys(uo).sort().join(',') === lk ? -1 : 3 });
+        else if (Object.keys(uo).sort().join(',') === lk) res.push({ r: r, seat: -1 });
       });
       if (res.length) return res;
     }
-    if (LASTD && Date.now() - LASTD.at < 6000) rows.forEach(function (r) { if (r.tile === LASTD.t) res.push({ r: r, seat: LASTD.s }); });
+    // 沒看到遊戲在問（例如讀不到變暗）：剛有人打了一張，而且我真的能叫（上家打的才能吃；下家、對家打的只能碰、槓、胡）
+    if (LASTD && Date.now() - LASTD.at < 6000) rows.forEach(function (r) {
+      if (r.tile !== LASTD.t) return;
+      var can = (r.ron && r.ron.ok) || r.opts.some(function (o) { return LASTD.s === 3 || o.kind !== 'chi'; });
+      if (can) res.push({ r: r, seat: LASTD.s });
+    });
     return res;
   }
   function renderSimpleAdvice() {
@@ -437,23 +443,10 @@
     } else if (ADV.mode === 'claim' && ADV.claim) {
       var c = ADV.claim, rows = c.rows || c.plan.tiles.map(function (e) { return { tile: e.tile, ron: e.ron, opts: e.opts.map(function (o) { return { kind: o.kind, use: o.use, skip: !!o.skip }; }), up: { action: 'pass' }, other: { action: 'pass' }, pass: null }; });
       var foc = focusRows(rows);
-      if (CLAIMQ && !foc.length && Date.now() - CLAIMQ.at < 15000) h += '<div class="banner wait"><span class="bs">遊戲在問要不要吃碰，但這張沒算到——看下面的表</span></div>';
+      // 只有要做選擇的時候才給建議：遊戲在問要不要吃碰胡（或剛有人打了我能叫的牌）
+      if (CLAIMQ && !foc.length && Date.now() - CLAIMQ.at < 15000) h += '<div class="banner wait"><span class="bs">遊戲在問要不要吃碰，這張我沒算到，請自己判斷</span></div>';
       foc.forEach(function (f) { h += bannerFor(f.r, f.seat); });
-      var ron = rows.filter(function (r) { return r.ron && r.ron.ok; });
-      var up = rows.filter(function (r) { return !(r.ron && r.ron.ok) && r.up.action !== 'pass'; });
-      var weak = rows.filter(function (r) { return r.ron && !r.ron.ok; });
-      h += '<div class="cHead">別人打這些牌時：</div>';
-      ron.forEach(function (r) { h += '<div class="cRow ron">' + tileHTML(r.tile, 'mid') + '<b>胡！</b>' + r.ron.fan + ' 番</div>'; });
-      up.forEach(function (r) {
-        var d = r.up, b = d.best, same = r.other.action === d.action;
-        h += '<div class="cRow go">' + tileHTML(r.tile, 'mid') + '<b>' + ACT[d.action] + '</b>' + (same ? '' : '<span class="muted">（上家打的才吃）</span>') +
-          (b && b.discard != null ? '<span class="arrow">→ 打</span>' + tileHTML(b.discard, 'mid') : '') + (d.close ? '<span class="muted">差不多</span>' : '') + '</div>';
-      });
-      if (c.pending && !c.rows) h += '<div class="muted">吃碰建議計算中…</div>';
-      else if (!ron.length && !up.length) h += '<div class="cRow no">' + (rows.length ? '都不用叫（吃碰了不會比較好），等摸牌' : '現在沒有可以吃、碰、胡的牌，等摸牌') + '</div>';
-      var nos = rows.filter(function (r) { return !(r.ron && r.ron.ok) && r.up.action === 'pass' && r.opts.length; });
-      if (c.rows && nos.length && (ron.length || up.length)) h += '<div class="cRow no">其他可以叫的都「過」：' + nos.map(function (r) { return tileHTML(r.tile, 'smt'); }).join('') + '</div>';
-      weak.forEach(function (r) { h += '<div class="muted">' + MJ.tname(r.tile) + ' 可以成牌但只有 ' + r.ron.fan + ' 番，不夠 3 番不能胡</div>'; });
+      if (!h) h = '<div class="muted">等別人打牌…（輪到你打牌、或可以吃碰胡的時候才會出建議）</div>';
     } else h = '<div class="muted">' + (ADV.msg || '等你摸牌…') + '</div>';
     sb.innerHTML = warn + h;
     markRecTile();
@@ -971,12 +964,17 @@
     for (y = w.r0; y < w.r1; y++) for (x = w.c0; x < w.c1; x++) { i = y * FW + x; var p = a[i] - ma, q = b[i] - mb; sab += p * q; saa += p * p; sbb += q * q; }
     return sab / (Math.sqrt(saa * sbb) || 1);
   }
+  // 四筒、五筒只差中間那一顆：前兩名是四筒、五筒時，再只比「中間那一塊」
+  var PINWIN = { h: { r0: 11, r1: 19, c0: 6, c1: 12 }, r: { r0: 9, r1: 16, c0: 6, c1: 12 } };
   function manRerank(f, byLabel, view) {
     var ls = Object.keys(byLabel).map(Number).filter(function (l) { return l < 34; }).sort(function (a, b) { return byLabel[b] - byLabel[a]; });
-    if (ls.length < 2 || ls[0] > 8) return;
-    var cand = ls.filter(function (l) { return l <= 8 && byLabel[l] > byLabel[ls[0]] - 0.12; });
+    if (ls.length < 2) return;
+    var cand, w;
+    if (ls[0] <= 8) { cand = ls.filter(function (l) { return l <= 8 && byLabel[l] > byLabel[ls[0]] - 0.12; }); w = NUMWIN[view === 'r' ? 'r' : 'h']; }
+    else if ((ls[0] === 12 || ls[0] === 13) && (ls[1] === 12 || ls[1] === 13) && byLabel[ls[1]] > byLabel[ls[0]] - 0.15) { cand = [12, 13]; w = PINWIN[view === 'r' ? 'r' : 'h']; }
+    else return;
     if (cand.length < 2) return;
-    var w = NUMWIN[view === 'r' ? 'r' : 'h'], loc = {};
+    var loc = {};
     CFG.templates.forEach(function (t) {
       if ((t.k || 'tile') !== 'tile' || cand.indexOf(t.l) < 0 || (view === 'r') !== (t.v === 'r')) return;
       var c = localCorr(f.g, t.g, w); if (!(t.l in loc) || c > loc[t.l]) loc[t.l] = c;
@@ -997,7 +995,7 @@
     });
     if (!any) return grp.indexOf('om') === 0 ? { l: -1, s: 0, low: true } : { l: LBL_E, s: 0, low: true, none: true };
     // 萬子的數字（一二三五…）只差幾筆，整張比起來很像：前幾名都是萬子時，再只比「數字那一塊」
-    if (grp === 'tile' && view) manRerank(f, byLabel, view);
+    if (grp === 'tile' && view) manRerank(f, byLabel, view); // 萬子數字、四五筒
     var best = -9, bl = LBL_E, second = -9;
     Object.keys(byLabel).forEach(function (l) { var s = byLabel[l]; if (s > best) { second = best; best = s; bl = +l; } else if (s > second) second = s; });
     var thr = +$('#thr').value || 0.55, mg = 0.03;
@@ -1320,7 +1318,7 @@
   }
 
   var pendingDealer = false, dealerSeen = false, prevDealer = null, streakPending = false;
-  var flowerCand = [{}, {}, {}, {}], lastAccept = null, meldDropN = 0;
+  var flowerCand = [{}, {}, {}, {}], lastAccept = null, meldDropN = 0, lastDrawnL = null;
   function flowerStable(s, v) { var c = flowerCand[s]; if (c.v === v) c.n++; else { c.v = v; c.n = 1; } return c.n >= 3; }
   var RAW = [[], [], [], []]; // 牌河原始位置（被擋住讀不到的格子先留 null）
   var meldSeen = [0, 0, 0, 0], lastHandKey = '', handUnsure = 0, overTiles = [], wallSeen = false, wallCand = null, wallCandN = 0;
@@ -1368,7 +1366,7 @@
       meldDropN = mNow < mOld ? meldDropN + 1 : 0;
       // 剛吃碰完（等牌 13 張 → 多一組、加上右邊那張剛好 14 張）：不用等第二張畫面，馬上採用（要趕在你打牌前給建議）
       var dNow = rec.drawn && rec.drawn[0] && rec.drawn[0].l < 34 && !rec.drawn[0].low ? 1 : 0;
-      var justClaimed = mNow === mOld + 1 && handLow === 0 && ns.drawn == null && ns.hand.length + 3 * mOld === 13 && guess.length + dNow + 3 * mNow === 14;
+      var justClaimed = mNow === mOld + 1 && handLow <= 1 && ns.drawn == null && ns.hand.length + 3 * mOld === 13 && guess.length + dNow + 3 * mNow === 14;
       var okM = mNow === mOld || (mNow > mOld ? (stable || justClaimed) : meldDropN >= 3);
       // 讀不太準的格子不能太多（發牌動畫、結算畫面時常常整排都讀不準）
       if (!quiet || (guess.length >= 4 && handLow <= Math.min(4, Math.floor(guess.length / 3)) && (handLow === 0 || stable) && okM)) {
@@ -1379,8 +1377,9 @@
       } else handHeld = true;
     }
     if (rec.drawn && !handHeld && !CLAIMQ) {
-      var dc = rec.drawn[0];
-      if (!dc.low || (dc.l < 34 && dc.s > 0.3)) { ns.drawn = dc.l < 34 ? dc.l : null; lastDrawn = dc.l < 34 ? dc : null; } else lows++;
+      // 摸牌：剛摸進來時牌還在滑動，可能看不清（例如五筒看成四筒）；不夠確定時要連續兩張畫面一樣才採用
+      var dc = rec.drawn[0], dStable = dc.l === lastDrawnL; lastDrawnL = dc.l;
+      if ((!dc.low && dc.s >= 0.8) || ((!dc.low || (dc.l < 34 && dc.s > 0.3)) && dStable)) { ns.drawn = dc.l < 34 ? dc.l : null; lastDrawn = dc.l < 34 ? dc : null; } else lows++;
     }
     for (var s = 0; s < 4; s++) {
       var dk = rec['disc' + s];
