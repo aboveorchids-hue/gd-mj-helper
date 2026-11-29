@@ -1391,7 +1391,7 @@ var AI = (function () {
   function stopShare() { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; $('#shareState').textContent = '未分享'; $('#live').checked = false; clearInterval(liveTimer); }
   $('#btnStop').onclick = stopShare;
   // iPad 分享出來的畫面常常是「橫的」（整個畫面轉了 90°），要轉回直的才對得上框
-  var rotDir = 0, badFrames = 0; // 0=不轉，1=順時針轉 90°，-1=逆時針轉 90°
+  var rotDir = 0, badFrames = 0, alignCount = 0; // 0=不轉，1=順時針轉 90°，-1=逆時針轉 90°
   function drawVideo(dir) {
     var vw = video.videoWidth, vh = video.videoHeight;
     if (!dir) { frame.width = vw; frame.height = vh; fctx.drawImage(video, 0, 0); return; }
@@ -1399,6 +1399,29 @@ var AI = (function () {
     fctx.save();
     if (dir === 1) { fctx.translate(vh, 0); fctx.rotate(Math.PI / 2); } else { fctx.translate(0, vw); fctx.rotate(-Math.PI / 2); }
     fctx.drawImage(video, 0, 0); fctx.restore();
+  }
+  // 手牌區自動對位：上下左右小範圍試，找最像牌的位置（iPad 實際畫面跟錄影可能差幾個像素）
+  var handOff = { x: 0, y: 0 };
+  function shiftRegions(dx, dy) {
+    ['hand', 'drawn', 'melds0'].forEach(function (k) { var r = CFG.regions[k]; if (r && r.w) { r.x += dx; r.y += dy; } });
+  }
+  function handScore() {
+    var R = readRegion('hand'); if (!R) return 0;
+    return R.reduce(function (a, c) { return a + (c.l < 34 ? Math.max(0, c.s) : 0); }, 0);
+  }
+  function alignHand() {
+    shiftRegions(-handOff.x, -handOff.y); handOff = { x: 0, y: 0 };
+    measureTable();
+    var best = { s: handScore(), x: 0, y: 0 };
+    [-0.03, -0.024, -0.018, -0.012, -0.006, 0, 0.006, 0.012, 0.018, 0.024, 0.03].forEach(function (dy) {
+      [-0.012, -0.006, 0, 0.006, 0.012].forEach(function (dx) {
+        if (!dx && !dy) return;
+        shiftRegions(dx, dy); var s = handScore(); shiftRegions(-dx, -dy);
+        if (s > best.s + 0.5) best = { s: s, x: dx, y: dy };
+      });
+    });
+    shiftRegions(best.x, best.y); handOff = { x: best.x, y: best.y };
+    return best.s;
   }
   function frameScore() { // 這個方向讀得出多少東西
     var R = recognize(), sc = 0;
@@ -1411,6 +1434,7 @@ var AI = (function () {
     var land = video.videoWidth > video.videoHeight, opts = land ? [1, -1, 0] : [0, 1, -1], best = opts[0], bs = -1;
     opts.forEach(function (d) { drawVideo(d); var s = frameScore(); if (s > bs) { bs = s; best = d; } });
     rotDir = best; drawVideo(rotDir);
+    alignHand();
     return bs;
   }
   function grabVideo() {
@@ -1442,9 +1466,10 @@ var AI = (function () {
   function liveTick() {
     if (!grabVideo()) return;
     var rec = recognizeAndApply(true);
-    var n = rec && rec.hand ? rec.hand.filter(function (c) { return !c.low && c.l < 34; }).length : 0;
+    var n = rec && rec.hand ? rec.hand.filter(function (c) { return c.l < 34 && (!c.low || c.s > 0.3); }).length : 0;
     badFrames = n >= 4 ? 0 : badFrames + 1;
-    if (badFrames === 6) { chooseRotation(); } // 一直讀不到：重新判斷畫面方向
+    if (badFrames === 6) { chooseRotation(); } // 一直讀不到：重新判斷畫面方向、重新對位手牌
+    else if (n >= 4 && handUnsure >= 3 && ++alignCount % 10 === 0) alignHand();
     simpleStatus(n);
   }
   function drawView() {
@@ -1747,7 +1772,7 @@ var AI = (function () {
   }
   var pendingDealer = false;
   var RAW = [[], [], [], []]; // 牌河原始位置（被擋住讀不到的格子先留 null）
-  var meldSeen = [0, 0, 0, 0];
+  var meldSeen = [0, 0, 0, 0], lastHandKey = '', handUnsure = 0;
   function recognizeAndApply(quiet) {
     if (!frame.width) { if (!quiet) alert('還沒有畫面'); return; }
     if (!CFG.templates.length) { if (!quiet) alert('還沒有任何範本：請先切到「標範本」，點格子告訴我那是哪張牌。'); return; }
@@ -1768,15 +1793,19 @@ var AI = (function () {
     if (rec.hand) {
       var handLow = rec.hand.filter(function (c) { return c.low; }).length;
       lows += handLow;
-      var htiles = tilesOf(rec.hand);
-      if (!quiet || (!handLow && htiles.length >= 4)) {
-        ns.hand = htiles;
+      // 讀不太準的格子也先用「最像的那張」，但要連續兩張畫面讀到一樣的手牌才更新（避免動畫、抬起的牌造成跳動）
+      var guess = rec.hand.filter(function (c) { return c.l < 34 && (!c.low || c.s > 0.3); }).map(function (c) { return c.l; });
+      var key = guess.join(',') + '|' + (rec._m || 0);
+      var stable = key === lastHandKey; lastHandKey = key;
+      if (!quiet || (guess.length >= 4 && handLow <= 4 && stable)) {
+        ns.hand = guess;
         ns.melds[0] = parseMelds(rec.melds0, rec._m);
+        handUnsure = rec.hand.filter(function (c) { return c.l < 34 && c.low; }).length;
       }
     }
     if (rec.drawn) {
       var dc = rec.drawn[0];
-      if (!dc.low) ns.drawn = dc.l < 34 ? dc.l : null; else lows++;
+      if (!dc.low || (dc.l < 34 && dc.s > 0.3)) ns.drawn = dc.l < 34 ? dc.l : null; else lows++;
     }
     for (var s = 0; s < 4; s++) {
       var dk = rec['disc' + s];
@@ -1864,11 +1893,12 @@ var AI = (function () {
   function simpleStatus(n) {
     var el = $('#sStatus'); if (!el) return;
     if (!stream) { el.textContent = '還沒開始'; return; }
-    if (n >= 4) el.textContent = '讀牌中 ✓（' + new Date().toLocaleTimeString() + '）';
+    if (n >= 4) el.textContent = '讀牌中 ✓' + (handUnsure ? '（手牌有 ' + handUnsure + ' 張不太確定，可到「進階 → 牌局」點牌修正）' : '');
     else el.textContent = '畫面上找不到手牌：請確認遊戲在下半部視窗、正在牌桌上（大廳、結算畫面時不會讀）';
     var h = '';
     S.hand.forEach(function (t) { h += tileHTML(t, 'smt'); });
     if (S.drawn != null) h += ' ' + tileHTML(S.drawn, 'smt hl');
+    S.melds[0].forEach(function (x) { h += ' <span class="meld">' + AI.meldTiles(x).map(function (t) { return tileHTML(t, 'smt'); }).join('') + '</span>'; });
     $('#sHand').innerHTML = h || '<span class="muted">（還沒讀到）</span>';
     $('#sInfo').textContent = '圈風 ' + WINDS[S.roundWind] + '・門風 ' + WINDS[S.seatWind] + '・莊家 ' + SEATS[S.dealer] + '・剩 ' + S.wallLeft + ' 張';
     if (stream) {
@@ -1887,6 +1917,7 @@ var AI = (function () {
   $('#sStart').onclick = async function () {
     if (stream) { stopShare(); $('#sStart').textContent = '開始'; simpleStatus(0); return; }
     $('#autoAnalyze').checked = true;
+    MJDEBUG.reset(); renderState(); // 清掉示範牌局
     await $('#btnShare').onclick();
     if (!stream) return;
     $('#sStart').textContent = '停止';
