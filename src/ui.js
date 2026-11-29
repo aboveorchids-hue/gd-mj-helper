@@ -228,7 +228,7 @@
   }
   function analyze() {
     var all = S.hand.length + (S.drawn != null ? 1 : 0) + 3 * S.melds[0].length;
-    if (all !== 14) { $('#advice').innerHTML = '<p class="muted">輪到你打牌時（手牌＋摸牌＋副露 = 14 張）才會給建議。現在是 ' + all + ' 張。</p>'; return; }
+    if (all !== 14) { $('#advice').innerHTML = '<p class="muted">輪到你打牌時（手牌＋摸牌＋副露 = 14 張）才會給建議。現在是 ' + all + ' 張。</p>'; if ($('#sAdvice')) $('#sAdvice').innerHTML = '<div class="muted">等你摸牌…</div>'; return; }
     var st = JSON.parse(JSON.stringify(S));
     var id = ++jobId, t0 = performance.now();
     var cands = AI.candidates(st).sort(function (a, b) { return b.cost - a.cost; });
@@ -275,6 +275,13 @@
     }
     h += '</div><p class="muted">進攻值＝模擬中「胡到 3 番以上」的平均收分；風險＝放槍機率 × 對方估計番數（放槍一家全付）；分數＝進攻值 − ' + S.riskWeight.toFixed(1) + ' × 風險。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差距在模擬誤差內，可以自己挑（例如進張多的）；想分得更清楚就把模擬次數調高。</p>';
     $('#advice').innerHTML = h;
+    var sb = $('#sAdvice');
+    if (sb) {
+      var s2 = (r.tsumo && r.tsumo.ok ? '<div class="big good">可以自摸！' + r.tsumo.fan + ' 番</div>' : '') +
+        '<div class="sBig">打 ' + tileHTML(top.tile, 'hl') + '</div><div class="muted">胡率 ' + pct(top.pWin) + '・放槍率 ' + pct(top.pDeal) +
+        (r.rows[1] ? '・次選 ' + MJ.tname(r.rows[1].tile) + (r.rows[2] ? '、' + MJ.tname(r.rows[2].tile) : '') : '') + '</div>';
+      sb.innerHTML = s2;
+    }
   }
 
   // ---------- 算番試算 ----------
@@ -326,7 +333,7 @@
       video.srcObject = stream; await video.play();
       stream.getVideoTracks()[0].addEventListener('ended', stopShare);
       $('#shareState').textContent = '分享中';
-      setTimeout(function () { grabVideo(); checkAspect(); }, 500);
+      setTimeout(function () { chooseRotation(); checkAspect(); }, 600);
     } catch (e) { alert('無法開始分享（' + e.message + '）。如果是在 Claude 的預覽框裡開的，請改用下載的 HTML 檔放到 https 網址開，或先用「上傳截圖」。'); }
   };
   function checkAspect() {
@@ -336,10 +343,32 @@
   }
   function stopShare() { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; $('#shareState').textContent = '未分享'; $('#live').checked = false; clearInterval(liveTimer); }
   $('#btnStop').onclick = stopShare;
+  // iPad 分享出來的畫面常常是「橫的」（整個畫面轉了 90°），要轉回直的才對得上框
+  var rotDir = 0, badFrames = 0; // 0=不轉，1=順時針轉 90°，-1=逆時針轉 90°
+  function drawVideo(dir) {
+    var vw = video.videoWidth, vh = video.videoHeight;
+    if (!dir) { frame.width = vw; frame.height = vh; fctx.drawImage(video, 0, 0); return; }
+    frame.width = vh; frame.height = vw;
+    fctx.save();
+    if (dir === 1) { fctx.translate(vh, 0); fctx.rotate(Math.PI / 2); } else { fctx.translate(0, vw); fctx.rotate(-Math.PI / 2); }
+    fctx.drawImage(video, 0, 0); fctx.restore();
+  }
+  function frameScore() { // 這個方向讀得出多少東西
+    var R = recognize(), sc = 0;
+    if (R.hand) sc += R.hand.filter(function (c) { return !c.low && c.l < 34; }).length;
+    if (readNumber(R.wall) != null) sc += 5;
+    if (R.seat && !R.seat[0].low) sc += 2;
+    return sc;
+  }
+  function chooseRotation() {
+    var land = video.videoWidth > video.videoHeight, opts = land ? [1, -1, 0] : [0, 1, -1], best = opts[0], bs = -1;
+    opts.forEach(function (d) { drawVideo(d); var s = frameScore(); if (s > bs) { bs = s; best = d; } });
+    rotDir = best; drawVideo(rotDir);
+    return bs;
+  }
   function grabVideo() {
     if (!stream || !video.videoWidth) return false;
-    frame.width = video.videoWidth; frame.height = video.videoHeight;
-    fctx.drawImage(video, 0, 0);
+    drawVideo(rotDir);
     if (curPage === 'pRead') drawView();
     return true;
   }
@@ -359,10 +388,18 @@
     clearInterval(liveTimer);
     if (this.checked) {
       if (!stream) { alert('請先開始分享畫面'); this.checked = false; return; }
-      liveTimer = setInterval(function () { if (grabVideo()) recognizeAndApply(true); }, Math.max(500, +$('#liveMs').value || 1500));
+      liveTimer = setInterval(liveTick, Math.max(500, +$('#liveMs').value || 1500));
     }
   };
 
+  function liveTick() {
+    if (!grabVideo()) return;
+    var rec = recognizeAndApply(true);
+    var n = rec && rec.hand ? rec.hand.filter(function (c) { return !c.low && c.l < 34; }).length : 0;
+    badFrames = n >= 4 ? 0 : badFrames + 1;
+    if (badFrames === 6) { chooseRotation(); } // 一直讀不到：重新判斷畫面方向
+    simpleStatus(n);
+  }
   function drawView() {
     if (!frame.width) { view.width = 10; view.height = 10; return; }
     var W = Math.min(view.parentElement.clientWidth || 900, 1400);
@@ -776,10 +813,33 @@
     });
   }
 
+  // ---------- 簡單模式：一個按鈕＝分享畫面＋自動讀牌＋自動建議 ----------
+  function simpleStatus(n) {
+    var el = $('#sStatus'); if (!el) return;
+    if (!stream) { el.textContent = '還沒開始'; return; }
+    if (n >= 4) el.textContent = '讀牌中 ✓（' + new Date().toLocaleTimeString() + '）';
+    else el.textContent = '畫面上找不到手牌：請確認遊戲在下半部視窗、正在牌桌上（大廳、結算畫面時不會讀）';
+    var h = '';
+    S.hand.forEach(function (t) { h += tileHTML(t, 'smt'); });
+    if (S.drawn != null) h += ' ' + tileHTML(S.drawn, 'smt hl');
+    $('#sHand').innerHTML = h || '<span class="muted">（還沒讀到）</span>';
+    $('#sInfo').textContent = '圈風 ' + WINDS[S.roundWind] + '・門風 ' + WINDS[S.seatWind] + '・莊家 ' + SEATS[S.dealer] + '・剩 ' + S.wallLeft + ' 張';
+    if (stream) { var c = $('#sThumb'); var w = 150, hh = Math.round(w * frame.height / Math.max(1, frame.width)); c.width = w; c.height = hh; c.getContext('2d').drawImage(frame, 0, 0, w, hh); }
+  }
+  $('#sStart').onclick = async function () {
+    if (stream) { stopShare(); $('#sStart').textContent = '開始'; simpleStatus(0); return; }
+    $('#autoAnalyze').checked = true;
+    await $('#btnShare').onclick();
+    if (!stream) return;
+    $('#sStart').textContent = '停止';
+    setTimeout(function () { $('#live').checked = true; $('#live').onchange(); }, 900);
+  };
+  $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
+
   // 給自動測試／產生範本用
   window.MJDEBUG = {
     CFG: CFG, loadImage: loadImageToFrame, cellRects: cellRects, features: features, recognize: recognize, recognizeAndApply: recognizeAndApply,
-    tileFrac: function (c) { return tileFrac(c); },
+    tileFrac: function (c) { return tileFrac(c); }, chooseRotationFrom: function (d) { rotDir = d; },
     featuresCell: function (k, j, kk) { var R = CFG.regions[k], c = cellRects(R).filter(function (x) { return x.r === j && x.c === kk; })[0]; return features(c, R.rot); },
     featuresAt: function (k, r, c) { var R = CFG.regions[k], cw = R.w / R.cols, ch = R.h / R.rows; return features({ x: R.x + c * cw, y: R.y + r * ch, w: cw, h: ch }, R.rot); },
     state: function () { return S; }, log: function () { return LOG; }, setState: function (o) { S = o; renderState(); }, reset: function () { S = newState(); LOG = []; RAW = [[], [], [], []]; pendingDealer = true; }

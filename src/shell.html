@@ -64,11 +64,16 @@ canvas.pv{width:27px;height:36px;border:1px solid var(--line);image-rendering:pi
 pre#logBox{max-height:260px;overflow:auto;font-size:12.5px;white-space:pre-wrap;margin:0}
 .steps li{margin:4px 0}
 video{display:none}
+body:not(.adv) .advOnly{display:none!important}
+.simple{margin-top:8px}.sGo{font-size:22px;padding:14px 34px;border-radius:14px}
+.sGrid{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start;margin-top:8px}
+.sBig{font-size:30px;font-weight:800;display:flex;align-items:center;gap:12px}.sBig .tile{width:52px;height:70px}.sBig .tile b{font-size:28px}
+#sThumb{border-radius:8px;background:#000;max-width:150px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#222;color:#fff;padding:10px 16px;border-radius:12px;max-width:90vw;opacity:0;transition:.25s;pointer-events:none;z-index:30;font-size:14px}#toast.on{opacity:1;transform:translateX(-50%)}
 </style>
 </head>
 <body>
-<header>
+<header class="advOnly">
   <h1>🀄 廣東麻雀（新章）小助手</h1>
   <div class="tabs">
     <button data-p="pGame" class="on">牌局＋建議</button>
@@ -78,8 +83,24 @@ video{display:none}
   </div>
 </header>
 <main>
+<!-- ===== 簡單模式 ===== -->
+<section id="pSimple" class="card simple">
+  <div class="row">
+    <button class="pri sGo" id="sStart">開始</button>
+    <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕</span>
+    <button class="sm" id="sMore" style="margin-left:auto">進階</button>
+  </div>
+  <div class="sGrid">
+    <div>
+      <div id="sAdvice"><div class="muted">還沒有建議</div></div>
+      <div class="row"><span class="lab">手牌</span><span class="tiles" id="sHand"></span></div>
+      <div class="mini" id="sInfo"></div>
+    </div>
+    <canvas id="sThumb" width="150" height="200"></canvas>
+  </div>
+</section>
 <!-- ===== 牌局 ===== -->
-<section id="pGame" class="page on">
+<section id="pGame" class="page on advOnly">
   <p id="demoNote" class="muted" style="display:none">目前是示範牌局。開始讀牌或按「清空」後就會換成你的牌。</p>
   <div class="grid2">
     <div>
@@ -120,7 +141,7 @@ video{display:none}
 </section>
 
 <!-- ===== 讀牌 ===== -->
-<section id="pRead" class="page">
+<section id="pRead" class="page advOnly">
   <div class="card">
     <div class="row">
       <button class="pri" id="btnShare">開始分享畫面</button>
@@ -162,7 +183,7 @@ video{display:none}
 </section>
 
 <!-- ===== 算番 ===== -->
-<section id="pCalc" class="page">
+<section id="pCalc" class="page advOnly">
   <div class="card">
     <p class="muted">用「牌局」頁的<b>我的手牌＋副露</b>，把<b>胡的那張</b>放在摸牌格，再按計算。</p>
     <div class="set">
@@ -181,7 +202,7 @@ video{display:none}
 </section>
 
 <!-- ===== 說明 ===== -->
-<section id="pHelp" class="page">
+<section id="pHelp" class="page advOnly">
   <div class="card">
     <h3>第一次設定</h3>
     <ol class="steps">
