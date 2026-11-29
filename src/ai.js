@@ -5,7 +5,7 @@ var AI = (function () {
   // 座位：0 我、1 下家、2 對家、3 上家
 
   function meldTiles(x) {
-    if (x.tile == null) return []; // 對手副露看不清是哪幾張
+    if (x.tile == null) return x.got != null ? [x.got] : []; // 對手副露看不清是哪幾張（知道拿了別人哪張的話，至少那張算看得到）
     if (x.type === 'chi') return [x.tile, x.tile + 1, x.tile + 2];
     var n = x.type === 'pon' ? 3 : 4, r = []; for (var i = 0; i < n; i++) r.push(x.tile); return r;
   }
@@ -40,7 +40,7 @@ var AI = (function () {
   // 對手在做哪門（從副露、打牌推斷）
   function suitTendency(st, s) {
     var ms = st.melds[s] || [], suits = {}, honorMeld = false;
-    ms.forEach(function (x) { if (x.tile == null) return; if (x.tile >= 27) honorMeld = true; else suits[MJ.suitOf(x.tile)] = 1; });
+    ms.forEach(function (x) { var t = x.tile != null ? x.tile : x.got; if (t == null) return; if (t >= 27) honorMeld = true; else suits[MJ.suitOf(t)] = 1; });
     var ks = Object.keys(suits);
     var dis = [0, 0, 0, 0]; (st.discards[s] || []).forEach(function (t) { dis[MJ.suitOf(t)]++; });
     var nd = (st.discards[s] || []).length;
@@ -62,7 +62,7 @@ var AI = (function () {
     if (tnd.focus != null) fan += tnd.strength > 0.7 ? 6 : 3;
     var pons = ms.filter(function (x) { return x.type !== 'chi'; }).length;
     if (pons >= 3) fan += 4;
-    ms.forEach(function (x) { if (x.tile != null && (x.tile >= 31 || x.tile === 27 + st.roundWind)) fan += 1; if (x.type === 'mkong' || x.type === 'akong') fan += 2; });
+    ms.forEach(function (x) { var t = x.tile != null ? x.tile : (x.got != null && x.got >= 27 ? x.got : null); if (t != null && (t >= 31 || t === 27 + st.roundWind)) fan += 1; if (x.type === 'mkong' || x.type === 'akong') fan += 2; });
     return fan;
   }
 
