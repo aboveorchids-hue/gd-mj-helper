@@ -163,14 +163,14 @@ var AI = (function () {
     var flowers = st.flowers[0] || 0;
     var pool = [];
     for (var t = 0; t < 34; t++) for (var k = 0; k < unseen[t]; k++) pool.push(t);
-    var wins = 0, paySum = 0, fanSum = 0, pay2 = 0;
+    var wins = 0, paySum = 0, fanSum = 0, pay2 = 0, completes = 0;
     var endHaz = 0.02;
     for (var s = 1; s <= 3; s++) endHaz += opts.tp[s] * 0.12;
     var RON_SEEN = 0.45; // 別家打出的牌不是隨機的：會避開危險牌、留住有用的牌
     for (var it = 0; it < N; it++) {
       seed(it + 1);
       var bag = pool.slice(), bl = bag.length, c = c13.slice();
-      var won = null;
+      var won = null, gotComplete = false;
       function draw() { if (bl <= 0) return -1; var j = (rnd() * bl) | 0, x = bag[j]; bag[j] = bag[bl - 1]; bl--; return x; }
       for (var r = 0; r < rounds && !won; r++) {
         var sh = MJ.shanten(c, m), skipOthers = r === 0 && opts.drawFirst;
@@ -181,7 +181,7 @@ var AI = (function () {
             c[d]++;
             if (MJ.shanten(c, m) === -1) {
               var v = winValue(st, { hand: toList(c), melds: st.melds[0], winTile: d, selfDraw: false, seatWind: st.seatWind, roundWind: st.roundWind }, flowers);
-              if (v && v.ok) won = v;
+              if (v && v.ok) won = v; else if (v) gotComplete = true;
             }
             c[d]--;
           }
@@ -193,74 +193,150 @@ var AI = (function () {
         if (MJ.shanten(c, m) === -1) {
           var v2 = winValue(st, { hand: toList(c), melds: st.melds[0], winTile: x, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: bl === 0, rinshan: skipOthers }, flowers);
           if (v2 && v2.ok) { won = v2; break; }
+          if (v2) gotComplete = true;
         }
         var dd = greedyDiscard(c, m);
         c[dd]--;
       }
       if (won) { wins++; paySum += won.pay; fanSum += won.fan; pay2 += won.pay * won.pay; }
+      if (won || gotComplete) completes++;
     }
     var ev = paySum / N, varr = Math.max(0, pay2 / N - ev * ev);
-    return { pWin: wins / N, ev: ev, se: Math.sqrt(varr / N), avgFan: wins ? fanSum / wins : 0 };
+    return { pWin: wins / N, ev: ev, se: Math.sqrt(varr / N), avgFan: wins ? fanSum / wins : 0, wins: wins, completes: completes };
   }
   function toList(c) { var r = []; for (var i = 0; i < 34; i++) for (var k = 0; k < c[i]; k++) r.push(i); return r; }
 
-  // ---------- 綜合建議 ----------
+  // ---------- 打牌建議：最快聽牌優先，危險時才防守，吃碰後番不夠才湊番 ----------
+  // 每張候選牌：打掉後的向聽數、進張數 → 估「牌摸完、別人先胡之前，我胡得到的機率」（不用亂數，同一手牌結果固定）
+  function isOpen(ms) { return (ms || []).some(function (x) { return x.type !== 'akong'; }); }
+  function gameParams(st, danger) {
+    var unseen = unseenCounts(st), N = 0;
+    for (var i = 0; i < 34; i++) N += unseen[i];
+    var haz = 0.02, maxTp = 0;
+    for (var s = 1; s <= 3; s++) { haz += danger.opp[s].tenpai * 0.12; maxTp = Math.max(maxTp, danger.opp[s].tenpai); }
+    // 有人可能聽牌了才開始顧防守：聽牌機率 25% 以下完全不管，65% 以上全力防
+    var df = Math.max(0, Math.min(1, (maxTp - 0.25) / 0.4));
+    return { unseen: unseen, N: Math.max(1, N), T: Math.max(1, Math.floor(st.wallLeft / 4)), haz: Math.min(0.35, haz), maxTp: maxTp, df: df };
+  }
+  // s：打完後的向聽；u：進張張數；w：聽牌後等幾張；T：我還能摸幾次
+  // 第一步用這手牌真正的進張；之後幾步的進張用一般手牌的平均（越接近聽牌，有用的牌越少）
+  var UTYP = [5, 20, 32, 44, 54, 62, 68, 72, 76];
+  function winProb(s, u, w, gp, T) {
+    if (s < 0) return 1;
+    T = T == null ? gp.T : T;
+    var sc = gp.N / 123, a = [];
+    for (var k = 1; k <= s; k++) a[k] = Math.min(0.9, (k === s ? u : UTYP[Math.min(8, k)] * sc) / gp.N);
+    var pw = Math.min(0.9, (s === 0 ? u : w) / gp.N * 1.9); // 聽牌後：自摸＋別人放槍
+    var cur = []; for (k = 0; k <= s; k++) cur.push(0); cur[s] = 1;
+    var won = 0;
+    for (var t = 0; t < T; t++) {
+      for (k = 0; k <= s; k++) cur[k] *= 1 - gp.haz; // 這一巡別人先胡了
+      won += cur[0] * pw;
+      var nx = cur.map(function () { return 0; }); nx[0] = cur[0] * (1 - pw);
+      for (k = 1; k <= s; k++) { nx[k - 1] += cur[k] * a[k]; nx[k] += cur[k] * (1 - a[k]); }
+      cur = nx;
+    }
+    return won;
+  }
+  var SPEED = 0.35; // 向聽多一，進攻值只剩三成多：先比向聽、再比進張（「最快聽牌優先」）；只有危險或番不夠時才可能選慢一步的
+  // 一向聽：摸到每張有效牌、打掉最好的一張之後，平均會聽幾張（聽牌的好壞）
+  function waitAfter(c13, m, unseen, tiles) {
+    var tot = 0, ws = 0;
+    tiles.forEach(function (x) {
+      var n = unseen[x]; if (!n || c13[x] >= 4) return;
+      c13[x]++; unseen[x]--;
+      var best = 0;
+      for (var d = 0; d < 34; d++) {
+        if (!c13[d]) continue;
+        c13[d]--;
+        if (MJ.shanten(c13, m) === 0) { var uk = MJ.ukeire(c13, m, unseen); if (uk.count > best) best = uk.count; }
+        c13[d]++;
+      }
+      c13[x]--; unseen[x]++;
+      tot += n * best; ws += n;
+    });
+    return ws ? tot / ws : 0;
+  }
+  function winValueEst(st, fan) { // 胡一次大約收多少（自摸三家付、放槍一家付，平均約兩倍）
+    var db = MJ.dealerBonus(st.streak), base = fan + (st.flowers[0] || 0);
+    return 2 * base + (st.dealer === 0 ? 2 * db : 0.7 * db);
+  }
+  function keepValue(c, t, st) { // 越大越該留（分數差不多時，先打孤張字牌、邊張）
+    if (t >= 27) return (c[t] >= 2 ? 3 : 0) + ((t >= 31 || t === 27 + st.seatWind || t === 27 + st.roundWind) ? 0.5 : 0);
+    var n = MJ.numOf(t), v = n >= 3 && n <= 7 ? 0.6 : (n === 2 || n === 8) ? 0.4 : 0.2;
+    [-2, -1, 1, 2].forEach(function (d) { var k = n + d; if (k >= 1 && k <= 9 && c[t + d]) v += Math.abs(d) === 1 ? 1 : 0.6; });
+    if (c[t] >= 2) v += 1.5;
+    return v;
+  }
+  // 一張候選牌的評估：c13＝打掉後的手牌
+  function evalDiscard(st, c13, m, gp, danger, opts) {
+    var uk = MJ.ukeire(c13, m, gp.unseen), r = { shanten: uk.shanten, uke: uk.count, ukeTiles: uk.tiles };
+    r.wait = uk.shanten === 0 ? uk.count : uk.shanten === 1 && opts.wait !== false ? waitAfter(c13, m, gp.unseen.slice(), uk.tiles) : 5 * gp.N / 123;
+    r.pFast = winProb(r.shanten, r.uke, r.wait, gp, opts.T);
+    r.f = 1; r.avgFan = 0;
+    if (opts.open && opts.sims) { // 吃碰過：要另外湊夠 3 番 → 模擬看「胡得出來的牌型裡，有幾成夠 3 番」
+      var sim = simulate(st, c13, gp.unseen, { sims: opts.sims, tp: opts.tp, drawFirst: opts.drawFirst });
+      r.f = (sim.wins + 0.5) / (sim.completes + 1); r.avgFan = sim.avgFan; r.simWin = sim.pWin; r.nComp = sim.completes;
+    }
+    r.V = winValueEst(st, r.avgFan || (opts.open ? 3 : 5) + (opts.extraFan || 0));
+    r.pWin = r.pFast * r.f; r.ev = r.pWin * r.V;
+    r.se = r.nComp != null ? r.pFast * r.V * Math.sqrt(r.f * (1 - r.f) / Math.max(1, r.nComp)) : 0; // 只有「夠不夠 3 番」是模擬來的，有誤差
+    return r;
+  }
   function advise(st, opts) {
     opts = opts || {};
     var sims = opts.sims || st.sims || 200;
     var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
     var c14 = MJ.toCounts(all), m = st.melds[0].length;
     if (all.length + 3 * m !== 14) return { error: '手牌張數不對：暗牌 ' + all.length + ' 張＋副露 ' + m + ' 組（應為 14 張）' };
-    var unseen = unseenCounts(st);
-    var danger = dangerTable(st);
+    var danger = dangerTable(st), gp = gameParams(st, danger), unseen = gp.unseen;
     var tp = [0, danger.opp[1].tenpai, danger.opp[2].tenpai, danger.opp[3].tenpai];
-    var rw = st.riskWeight == null ? 1.2 : st.riskWeight;
-    // 自摸可胡？
+    var rw = st.riskWeight == null ? 1.2 : st.riskWeight, open = isOpen(st.melds[0]);
     var tsumo = null;
     if (st.drawn != null && MJ.shanten(c14, m) === -1) {
       tsumo = winValue(st, { hand: all, melds: st.melds[0], winTile: st.drawn, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: st.wallLeft <= 0 }, st.flowers[0] || 0);
       if (tsumo) tsumo.detail = MJ.scoreHand({ hand: all, melds: st.melds[0], winTile: st.drawn, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind });
     }
-    var rows = [], seen = {};
-    var s14 = MJ.shanten(c14, m);
-    for (var t = 0; t < 34; t++) {
-      if (!c14[t] || seen[t]) continue; seen[t] = 1;
-      var c13 = c14.slice(); c13[t]--;
-      var uk = MJ.ukeire(c13, m, unseen);
-      rows.push({ tile: t, shanten: uk.shanten, uke: uk.count, ukeTiles: uk.tiles, c13: c13 });
-    }
-    var minS = Math.min.apply(null, rows.map(function (r) { return r.shanten; }));
-    if (opts.only) rows = rows.filter(function (r) { return opts.only.indexOf(r.tile) >= 0; });
-    rows.forEach(function (r) {
-      var d = danger.perTile[r.tile];
-      r.pDeal = d.p; r.risk = d.risk;
-      if (r.shanten <= minS + 1) {
-        var sim = simulate(st, r.c13, unseen, { sims: r.shanten === minS ? sims : Math.round(sims / 2), tp: tp });
-        r.pWin = sim.pWin; r.ev = sim.ev; r.se = sim.se; r.avgFan = sim.avgFan;
-      } else { r.pWin = 0; r.ev = 0; r.se = 0; r.avgFan = 0; r.skipped = true; }
-      r.score = r.ev - rw * r.risk;
-      delete r.c13;
-    });
-    if (!opts.only) finish(rows);
-    return { rows: rows, danger: danger, tsumo: tsumo, shanten14: s14, unseen: unseen };
-  }
-
-  // 排序並標出「跟第一名差距在模擬誤差內」的牌（多核心時各自算完再合起來排）
-  function finish(rows) {
-    rows.sort(function (a, b) { return b.score - a.score; });
-    var top = rows[0], band = 1.5 * Math.sqrt(2) * (top && top.se || 0);
-    rows.forEach(function (r) { r.close = r !== top && top.score - r.score <= band; });
-    return rows;
-  }
-  // 先算出要模擬哪些牌、大概多重，讓多個背景執行緒平均分工
-  function candidates(st) {
-    var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
-    var c14 = MJ.toCounts(all), m = st.melds[0].length, list = [];
+    var list = [];
     for (var t = 0; t < 34; t++) if (c14[t]) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
     var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
-    list.forEach(function (x) { x.cost = x.s === minS ? 2 : x.s === minS + 1 ? 1 : 0.05; });
+    if (opts.only) list = list.filter(function (x) { return opts.only.indexOf(x.tile) >= 0; });
+    var rows = list.map(function (x) {
+      var c13 = c14.slice(); c13[x.tile]--;
+      var near = x.s <= minS + 1;
+      var r = evalDiscard(st, c13, m, gp, danger, { open: open, sims: near ? (x.s === minS ? sims : Math.round(sims / 2)) : 0, tp: tp, wait: near });
+      r.tile = x.tile; r.skipped = !near;
+      var d = danger.perTile[x.tile];
+      r.pDeal = d.p; r.riskRaw = d.risk; r.risk = d.risk * gp.df; r.df = gp.df;
+      r.keep = keepValue(c14, x.tile, st);
+      r.ev *= Math.pow(SPEED, x.s - minS);
+      r.score = r.ev - rw * r.risk - 0.002 * r.keep;
+      return r;
+    });
+    if (!opts.only) finish(rows);
+    return { rows: rows, danger: danger, tsumo: tsumo, shanten14: MJ.shanten(c14, m), unseen: unseen, df: gp.df, open: open };
+  }
+
+  // 排序；標出「跟第一名差不多」的牌；寫下這次為什麼這樣打（多核心時各自算完再合起來排）
+  function finish(rows) {
+    rows.sort(function (a, b) { return b.score - a.score; });
+    var top = rows[0]; if (!top) return rows;
+    var band = Math.max(0.02, 0.04 * Math.abs(top.ev)) + 1.5 * Math.sqrt(2) * (top.se || 0);
+    rows.forEach(function (r) { r.close = r !== top && top.score - r.score <= band; });
+    var fast = rows.slice().sort(function (a, b) { return a.shanten - b.shanten || b.pFast - a.pFast; })[0];
+    top.why = top.tile === fast.tile ? 'fast' : (top.risk < fast.risk - 0.05 ? 'safe' : (top.f > fast.f + 0.05 ? 'fan' : 'fast'));
+    return rows;
+  }
+  // 先算出要算哪些牌、大概多重，讓多個背景執行緒平均分工
+  function candidates(st) {
+    var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
+    var c14 = MJ.toCounts(all), m = st.melds[0].length, list = [], open = isOpen(st.melds[0]);
+    for (var t = 0; t < 34; t++) if (c14[t]) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
+    var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
+    list.forEach(function (x) { x.cost = x.s > minS + 1 ? 0.05 : (open ? (x.s === minS ? 2 : 1) : 0.3) + (x.s === 1 ? 0.5 : 0); });
     return list;
   }
+
   // ---------- 別人打牌時：要不要糊／槓／碰／吃 ----------
   // 在「等別人打牌」（暗牌＋副露 = 13 張、沒有摸牌）時先算好：每張可能被打出來的牌，叫了值多少、不叫值多少
   function claimPlan(st) {
@@ -292,7 +368,7 @@ var AI = (function () {
       }
       if (e.ron || e.opts.length) tiles.push(e);
     }
-    var plan = { s0: s0, tiles: tiles };
+    var plan = { s0: s0, tiles: tiles, open: isOpen(st.melds[0]) };
     planUnits(st, plan);
     return plan;
   }
@@ -302,23 +378,24 @@ var AI = (function () {
     var melds = st.melds.map(function (ms, i) { return i === 0 ? ms.concat([o.meld]) : ms; });
     return { hand: hand, drawn: null, melds: melds, discards: st.discards, flowers: st.flowers, roundWind: st.roundWind, seatWind: st.seatWind, dealer: st.dealer, streak: st.streak, wallLeft: st.wallLeft, tenpai: st.tenpai, riskWeight: st.riskWeight, sims: st.sims };
   }
-  // 要模擬的工作：不叫（那張被打出去後照常摸牌）、叫了以後打某張、槓了以後補一張
+  // 那張牌被打出去了（不叫的話它就在牌河裡）
+  function minusTile(st, t) { var s2 = JSON.parse(JSON.stringify(st)); s2.discards[1] = s2.discards[1].concat([t]); return s2; }
+  // 要算的工作：不叫（那張被打出去後照常摸牌）、叫了以後打某張、槓了以後補一張
   function planUnits(st, plan) {
     var units = [], m = st.melds[0].length;
     plan.tiles.forEach(function (e) {
       if (!e.opts.length) return;
-      units.push({ key: 'p' + e.tile, kind: 'pass', t: e.tile, cost: 1 });
+      units.push({ key: 'p' + e.tile, kind: 'pass', t: e.tile, cost: plan.open ? 1 : 0.4 });
       e.opts.forEach(function (o, oi) {
         if (o.kind === 'kong') { units.push({ key: 'k' + e.tile + '_' + oi, kind: 'kong', t: e.tile, oi: oi, cost: 1 }); return; }
         var s2 = afterClaim(st, o), c2 = MJ.toCounts(s2.hand), unseen2 = unseenCounts(s2), list = [];
         for (var d = 0; d < 34; d++) if (c2[d]) { c2[d]--; var uk = MJ.ukeire(c2, m + 1, unseen2); list.push({ d: d, s: uk.shanten, uke: uk.count }); c2[d]++; }
         var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
         o.minS = minS;
-        // 叫了向聽數也沒有變少（沒有變快）：不用叫，也不用模擬
+        // 叫了向聽數也沒有變少（沒有變快）：不用叫，也不用算
         if (minS >= plan.s0 && !(plan.s0 === 0 && minS === 0)) { o.skip = true; return; }
         var minL = list.filter(function (x) { return x.s === minS; });
-        o.cands = minL.slice().sort(function (a, b) { return b.uke - a.uke; }).slice(0, 3);
-        // 也試「一樣快的牌裡最安全的那張」（不叫的那邊也是這樣估風險，比較才公平）
+        o.cands = minL.slice().sort(function (a, b) { return b.uke - a.uke; }).slice(0, 2);
         var dg = dangerTable(s2), safest = minL.slice().sort(function (a, b) { return dg.perTile[a.d].risk - dg.perTile[b.d].risk; })[0];
         if (safest && o.cands.indexOf(safest) < 0) o.cands.push(safest);
         o.cands.forEach(function (x) { units.push({ key: 'c' + e.tile + '_' + oi + '_' + x.d, kind: 'claim', t: e.tile, oi: oi, d: x.d, cost: 1 }); });
@@ -328,20 +405,19 @@ var AI = (function () {
   }
   function claimEval(st, keys, sims) {
     var plan = claimPlan(st); if (!plan) return [];
-    var danger = dangerTable(st), tp = [0, danger.opp[1].tenpai, danger.opp[2].tenpai, danger.opp[3].tenpai];
-    var out = [];
+    var out = [], m = st.melds[0].length;
     plan.units.forEach(function (u) {
       if (keys && keys.indexOf(u.key) < 0) return;
       var e = plan.tiles.filter(function (x) { return x.tile === u.t; })[0], r;
       if (u.kind === 'pass') {
-        var unseen = unseenCounts(st); unseen[u.t] = Math.max(0, unseen[u.t] - 1); // 被打出去那張就看得到了
-        r = simulate(st, MJ.toCounts(st.hand), unseen, { sims: sims, tp: tp });
+        var sp = minusTile(st, u.t), dp = dangerTable(sp), gp = gameParams(sp, dp), tp = [0, dp.opp[1].tenpai, dp.opp[2].tenpai, dp.opp[3].tenpai];
+        r = evalDiscard(sp, MJ.toCounts(st.hand), m, gp, dp, { open: plan.open, sims: plan.open ? sims : 0, tp: tp });
       } else {
-        var o = e.opts[u.oi], s2 = afterClaim(st, o), un2 = unseenCounts(s2), c2 = MJ.toCounts(s2.hand);
-        if (u.kind === 'kong') r = simulate(s2, c2, un2, { sims: sims, tp: tp, drawFirst: true });
-        else { c2[u.d]--; r = simulate(s2, c2, un2, { sims: sims, tp: tp }); }
+        var o = e.opts[u.oi], s2 = afterClaim(st, o), d2 = dangerTable(s2), g2 = gameParams(s2, d2), tp2 = [0, d2.opp[1].tenpai, d2.opp[2].tenpai, d2.opp[3].tenpai], c2 = MJ.toCounts(s2.hand);
+        if (u.kind === 'kong') r = evalDiscard(s2, c2, m + 1, g2, d2, { open: true, sims: sims, tp: tp2, drawFirst: true, T: g2.T + 1, extraFan: 1 });
+        else { c2[u.d]--; r = evalDiscard(s2, c2, m + 1, g2, d2, { open: true, sims: sims, tp: tp2 }); }
       }
-      out.push({ key: u.key, ev: r.ev, se: r.se, pWin: r.pWin, avgFan: r.avgFan });
+      out.push({ key: u.key, ev: r.ev, pWin: r.pWin, pFast: r.pFast, f: r.f, avgFan: r.avgFan, shanten: r.shanten, uke: r.uke, se: r.se || 0 });
     });
     return out;
   }
@@ -353,25 +429,27 @@ var AI = (function () {
     var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
     return Math.min.apply(null, list.filter(function (x) { return x.s === minS; }).map(function (x) { return danger.perTile[x.t].risk; }));
   }
-  // 把模擬結果整理成「每張牌：要不要叫、叫了打哪張」
+  // 把結果整理成「每張牌：要不要叫、叫了打哪張」；分數跟打牌建議用同一套（最快聽牌＋危險時防守＋番不夠時湊番）
   function claimSummary(st, plan, res) {
     var rw = st.riskWeight == null ? 1.2 : st.riskWeight, m = st.melds[0].length;
-    var danger = dangerTable(st), riskNext = nextRisk(MJ.toCounts(st.hand), m, danger);
+    var danger = dangerTable(st), gp = gameParams(st, danger), riskNext = nextRisk(MJ.toCounts(st.hand), m, danger) * gp.df;
     return plan.tiles.map(function (e) {
       var row = { tile: e.tile, ron: e.ron, opts: [], pass: null, best: null, action: 'pass', close: false };
       var p = res['p' + e.tile];
-      if (p) row.pass = { ev: p.ev, se: p.se, pWin: p.pWin, score: p.ev - rw * riskNext };
+      if (p) row.pass = { ev: p.ev, se: p.se || 0, pWin: p.pWin, score: p.ev - rw * riskNext };
       e.opts.forEach(function (o, oi) {
         var x = { kind: o.kind, use: o.use, meld: o.meld, skip: !!o.skip, minS: o.minS };
-        var s2 = afterClaim(st, o), d2 = dangerTable(s2);
+        var s2 = afterClaim(st, o), d2 = dangerTable(s2), g2 = gameParams(s2, d2);
         if (o.kind === 'kong') {
           var k = res['k' + e.tile + '_' + oi];
-          if (k) { x.ev = k.ev; x.se = k.se; x.pWin = k.pWin; x.score = k.ev - rw * nextRisk(MJ.toCounts(s2.hand), m + 1, d2); }
+          if (k) { x.ev = k.ev; x.se = k.se || 0; x.pWin = k.pWin; x.score = k.ev - rw * nextRisk(MJ.toCounts(s2.hand), m + 1, d2) * g2.df; }
         } else if (!o.skip) {
+          x.cand = [];
           (o.cands || []).forEach(function (cd) {
             var r = res['c' + e.tile + '_' + oi + '_' + cd.d]; if (!r) return;
-            var sc = r.ev - rw * d2.perTile[cd.d].risk;
-            if (x.score == null || sc > x.score) { x.score = sc; x.ev = r.ev; x.se = r.se; x.pWin = r.pWin; x.discard = cd.d; x.pDeal = d2.perTile[cd.d].p; x.shanten = cd.s; x.uke = cd.uke; }
+            var sc = r.ev - rw * d2.perTile[cd.d].risk * g2.df - 0.002 * keepValue(MJ.toCounts(s2.hand), cd.d, s2);
+            x.cand.push({ d: cd.d, score: sc, se: r.se || 0 });
+            if (x.score == null || sc > x.score) { x.score = sc; x.ev = r.ev; x.se = r.se || 0; x.pWin = r.pWin; x.discard = cd.d; x.pDeal = d2.perTile[cd.d].p; x.shanten = r.shanten; x.uke = r.uke; }
           });
         }
         row.opts.push(x);
@@ -380,8 +458,8 @@ var AI = (function () {
       function decide(list) {
         var sc = list.filter(function (x) { return x.score != null; }).sort(function (a, b) { return b.score - a.score; });
         if (!sc.length || !row.pass) return { action: 'pass', best: sc[0] || null, close: false };
-        var b = sc[0], band = Math.sqrt((b.se || 0) * (b.se || 0) + (row.pass.se || 0) * (row.pass.se || 0));
-        return { action: b.score > row.pass.score + 0.5 * band ? b.kind : 'pass', best: b, close: Math.abs(b.score - row.pass.score) <= band };
+        var b = sc[0], band = Math.max(0.03, 0.05 * Math.abs(row.pass.score)) + Math.sqrt((b.se || 0) * (b.se || 0) + (row.pass.se || 0) * (row.pass.se || 0));
+        return { action: b.score > row.pass.score + 0.3 * band ? b.kind : 'pass', best: b, close: Math.abs(b.score - row.pass.score) <= band };
       }
       row.up = decide(row.opts);
       row.other = decide(row.opts.filter(function (x) { return x.kind !== 'chi'; }));
@@ -391,6 +469,6 @@ var AI = (function () {
     });
   }
   return { advise: advise, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
-    claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, afterClaim: afterClaim };
+    claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, afterClaim: afterClaim, winProb: winProb, gameParams: gameParams };
 })();
 if (typeof module !== 'undefined') module.exports = AI;
