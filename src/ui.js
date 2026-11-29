@@ -17,7 +17,7 @@
 
   function load() { try { return JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) { return null; } }
   function save() {
-    try { localStorage.setItem(STORE, JSON.stringify({ regions: CFG.regions, userTemplates: CFG.userTemplates, settings: settingsOf() })); $('#saveNote').textContent = '已存在這台 iPad'; }
+    try { localStorage.setItem(STORE, JSON.stringify({ regVer: REG_VER, regions: CFG.regions, userTemplates: CFG.userTemplates, settings: settingsOf() })); $('#saveNote').textContent = '已存在這台 iPad'; }
     catch (e) { $('#saveNote').textContent = '無法存到瀏覽器（請用「匯出設定」備份）'; }
   }
 
@@ -34,7 +34,7 @@
     ['hand', '我的手牌（靠右對齊）', 1, 13, 0, 'lr-tb', 'tile', [22, 2440, 2145, 2690]],
     ['drawn', '我摸到的牌', 1, 1, 0, 'lr-tb', 'tile', [2197, 2440, 2354, 2690]],
     ['melds0', '我的吃碰槓（靠左）', 1, 12, 0, 'lr-tb', 'tile', [38, 2481, 1710, 2690]],
-    ['disc0', '我的牌河', 2, 12, 0, 'lr-tb', 'tile', [522, 2070, 1415, 2236]],
+    ['disc0', '我的牌河', 2, 15, 0, 'lr-tb', 'tile', [522, 2070, 1638, 2236]],
     ['disc1', '下家牌河', 3, 7, 0, 'rl-tb', 'tile', [1220, 1815, 1740, 2064]],
     ['disc2', '對家牌河', 2, 10, 0, 'rl-tb', 'tile', [825, 1645, 1570, 1811]],
     ['disc3', '上家牌河', 3, 7, 0, 'lr-tb', 'tile', [647, 1815, 1168, 2064]],
@@ -71,9 +71,10 @@
   }
   var DEFAULT_TEMPLATES = /*DEFAULT_TEMPLATES*/[];
   var CFG = { regions: defaultRegions(), templates: DEFAULT_TEMPLATES.slice(), userTemplates: [] }; // 內建範本＋你自己教的
+  var REG_VER = 3; // 預設框改過時加 1：舊版存下來的框就不用（簡單模式不會手動改框）
   var saved = load();
   if (saved) {
-    if (saved.regions) Object.keys(saved.regions).forEach(function (k) { if (STACK_DEFS[k] && !saved.regions[k].stack) return; if (CFG.regions[k]) { CFG.regions[k] = saved.regions[k]; if (!CFG.regions[k].order) CFG.regions[k].order = DEF_BY[k][5]; } });
+    if (saved.regions && saved.regVer === REG_VER) Object.keys(saved.regions).forEach(function (k) { if (STACK_DEFS[k] && !saved.regions[k].stack) return; if (CFG.regions[k]) { CFG.regions[k] = saved.regions[k]; if (!CFG.regions[k].order) CFG.regions[k].order = DEF_BY[k][5]; } });
     if (saved.userTemplates && saved.userTemplates.length) { CFG.userTemplates = saved.userTemplates; CFG.templates = DEFAULT_TEMPLATES.concat(CFG.userTemplates); }
   }
 
@@ -237,7 +238,14 @@
     var st = JSON.parse(JSON.stringify(S));
     var id = ++jobId, t0 = performance.now();
     var cands = AI.candidates(st).sort(function (a, b) { return b.cost - a.cost; });
-    ADV.mode = 'discard'; ADV.r = null; ADV.st = st; renderSimpleAdvice();
+    ADV.mode = 'discard'; ADV.r = null; ADV.st = st; ADV.pre = null;
+    // 剛吃碰完：先拿「等別人打牌時」算好的「叫了之後打哪張」頂著，馬上就有建議，算完再換成新的
+    var cc = ADV.claim;
+    if (cc && cc.rows && st.melds[0].length === cc.st.melds[0].length + 1) {
+      var nm = st.melds[0][st.melds[0].length - 1];
+      cc.rows.forEach(function (r) { r.opts.forEach(function (o) { if (o.discard != null && o.meld && o.meld.tile === nm.tile && (o.meld.type === nm.type || (o.meld.type !== 'chi' && nm.type !== 'chi'))) ADV.pre = { t: o.discard }; }); });
+    }
+    renderSimpleAdvice();
     var ws = getPool(coreCount());
     if (!ws.length) { $('#advice').innerHTML = '<p class="muted">計算中…</p>'; setTimeout(function () { showAdvice(AI.advise(st, { sims: st.sims }), 1, performance.now() - t0); }, 10); return; }
     // 依工作量平均分給每個執行緒
@@ -375,7 +383,8 @@
     var h = '', warn = handUnsure ? '<div class="sWarn">⚠ 手牌有 ' + handUnsure + ' 張讀不太準（橘框），建議可能不對：點一下那張告訴我</div>' : '';
     if (ADV.mode === 'discard') {
       var r = ADV.r;
-      if (!r) h = '<div class="dMain"><span class="dLab">算一下…</span></div>';
+      if (!r && ADV.pre) h = '<div class="dMain"><span class="dLab">打</span>' + tileHTML(ADV.pre.t, 'huge') + '<span class="dSub">吃碰前先算好的<br>正在重新算…</span></div>';
+      else if (!r) h = '<div class="dMain"><span class="dLab">算一下…</span></div>';
       else {
         var top = r.rows[0];
         if (r.tsumo && r.tsumo.ok) h += '<div class="banner ron"><span class="bw">自摸！</span><span class="bs">' + r.tsumo.fan + ' 番＋花 ' + (S.flowers[0] || 0) + '</span></div>';
@@ -549,6 +558,64 @@
     }
     return { v: b.v, s: b.s, ox: b.x * 4, oy: b.y * 4 - b.s * REF.y0 };
   }
+  // 遊戲畫面最下面那條黑色資訊列（「廣麻新章…門風」）：上緣和左右兩端可以量到一兩個像素，
+  // 拿它把位置、大小對準（牌河、剩餘牌數這些小格子差幾個像素就會讀錯）
+  var BAR = { top: 2692.6, x0: 2, w: 2380 }; // 錄影原生座標裡黑條的上緣、左端、寬度
+  function barMeasure(g, span) { // 在 g 預測的位置附近找黑條，回傳量到的上緣、左右端（畫面座標，寬 2384）
+    if (!frame.width) return null;
+    span = span || 70;
+    var k = frame.width / NW, predTop = (g.oy + g.s * BAR.top) * k;
+    var x0 = Math.max(0, Math.round((g.ox + g.s * BAR.x0 - 60) * k)), x1 = Math.min(frame.width, Math.round((g.ox + g.s * (BAR.x0 + BAR.w) + 60) * k));
+    var y0 = Math.max(0, Math.round(predTop - span * k)), y1 = Math.min(frame.height, Math.round(predTop + span * k));
+    if (y1 - y0 < 24 || x1 - x0 < 100) return null;
+    var w = x1 - x0, h = y1 - y0, d = fctx.getImageData(x0, y0, w, h).data, BL = 24;
+    var cx0 = Math.round(w * 0.3), cx1 = Math.round(w * 0.7), lum = [], blk = [];
+    for (var y = 0; y < h; y++) {
+      var sm = 0, nb = 0, n = 0;
+      for (var x = cx0; x < cx1; x += 2) { var i = (y * w + x) * 4, L = (d[i] + d[i + 1] + d[i + 2]) / 3; sm += L; if (L < BL) nb++; n++; }
+      lum.push(sm / n); blk.push(nb / n);
+    }
+    var need = Math.max(8, Math.round(40 * g.s * k)), top = -1;
+    for (y = 3; y < h - need; y++) {
+      if (blk[y] < 0.85 || blk[y - 3] > 0.3) continue;
+      var ok = true; for (var q = 1; q <= need; q++) if (blk[y + q] < 0.5) { ok = false; break; }
+      if (ok) { top = y; break; }
+    }
+    if (top < 0) return null;
+    var hi = lum[top - 3], mid = (hi + lum[top]) / 2, yy;
+    if (lum[top - 1] > mid) yy = top - 1 + (lum[top - 1] - mid) / Math.max(1, lum[top - 1] - lum[top]);
+    else yy = top - 2 + (lum[top - 2] - mid) / Math.max(1, lum[top - 2] - lum[top - 1]);
+    // 左右兩端：黑條最上面幾列（字和「門風」標籤還沒開始的地方），黑色一路延伸到哪裡
+    var xl = 1e9, xr = -1, xm = Math.round(w / 2);
+    for (y = top + 1; y <= top + 6 && y < h; y++) {
+      var row = y * w * 4, Lx = function (x) { var i = row + x * 4; return (d[i] + d[i + 1] + d[i + 2]) / 3; };
+      if (Lx(xm) >= BL) continue;
+      var a = xm, b = xm, gap = 0, x2;
+      for (x2 = xm - 1; x2 >= 0; x2--) { if (Lx(x2) < BL) { a = x2; gap = 0; } else if (++gap > 3) break; } // 偶爾一兩點不黑沒關係
+      gap = 0;
+      for (x2 = xm + 1; x2 < w; x2++) { if (Lx(x2) < BL) { b = x2; gap = 0; } else if (++gap > 3) break; }
+      xl = Math.min(xl, a); xr = Math.max(xr, b);
+    }
+    var res = { top: (y0 + yy) / k };
+    // 兩端外面要是「不黑」的（視窗外的桌布）；黑色一路連到畫面邊緣（全螢幕、照片 App 播影片的黑邊）就量不到寬度
+    if (xr > xl && x0 + xl > 3 && x0 + xr < frame.width - 4) {
+      var ry = (top + 3) * w * 4, outL = 0, outR = 0, nn = 0;
+      for (var q2 = 3; q2 <= 6; q2++) {
+        if (xl - q2 >= 0) { var i1 = ry + (xl - q2) * 4; outL += (d[i1] + d[i1 + 1] + d[i1 + 2]) / 3; }
+        if (xr + q2 < w) { var i2 = ry + (xr + q2) * 4; outR += (d[i2] + d[i2 + 1] + d[i2 + 2]) / 3; }
+        nn++;
+      }
+      if (outL / nn > BL + 10 && outR / nn > BL + 10) { res.left = (x0 + xl) / k; res.right = (x0 + xr + 1) / k; }
+    }
+    return res;
+  }
+  function barRefine(g, span) {
+    var m = barMeasure(g, span); if (!m) return null;
+    if (m.left == null) return { s: g.s, ox: g.ox, oy: m.top - g.s * BAR.top, partial: true }; // 只量得到上緣：只修上下
+    var s = (m.right - m.left) / BAR.w;
+    if (!(s > 0.3) || Math.abs(s - g.s) > 0.05) return null;
+    return { s: s, ox: m.left - s * BAR.x0, oy: m.top - s * BAR.top };
+  }
   function calibrate() {
     if (!frame.width || !REF) return GEO;
     var c = geoSearch();
@@ -556,6 +623,8 @@
     var f = geoRefine(c);
     GEO = { s: f.s, ox: f.ox, oy: f.oy, score: f.v, found: f.v > 0.5 };
     RES = { x: 0, y: 0 };
+    var b = GEO.found ? barRefine(GEO) : null; // 用黑色資訊列再對準一次
+    if (b) { GEO.s = b.s; GEO.ox = b.ox; GEO.oy = b.oy; GEO.bar = true; }
     // 再確認一次：手牌位置上真的有一排牌（避免在大廳、結算畫面誤認）
     // 桌面要是藍灰色、手牌位置要有一排亮亮的牌
     if (GEO.found) { measureTable(); if (f.v < 0.7 || tableRGB[2] < tableRGB[0] + 5 || handEvidence() < 4) GEO.found = false; }
@@ -668,13 +737,20 @@
     if (!grabVideo()) return;
     liveStep();
   }
+  var stepN = 0;
   function liveStep() {
+    // 每隔幾張畫面用黑色資訊列微調一次位置（視窗被稍微移動、縮放時跟得上）
+    if (GEO.found && ++stepN % 8 === 0) {
+      var b = barRefine(GEO, 40);
+      if (b && (Math.abs(b.s - GEO.s) > 0.002 || Math.abs(b.ox - GEO.ox) > 1.5 || Math.abs(b.oy - GEO.oy) > 1.5)) { GEO.s = b.s; GEO.ox = b.ox; GEO.oy = b.oy; GEO.bar = true; RES = { x: 0, y: 0 }; alignHandResidual(); }
+    }
     var rec = recognizeAndApply(true);
-    var n = handCount(rec);
-    badFrames = n >= 4 ? 0 : badFrames + 1;
-    if (n >= 6 && !GEO.found) GEO.found = true; // 手牌讀得出來，就表示牌桌位置是對的
+    var n = handCount(rec), lowN = rec && rec.hand ? rec.hand.filter(function (c) { return c.low; }).length : 0;
+    var good = n >= 4 && lowN <= n / 3; // 讀得到幾張、而且大多讀得清楚，才算位置對
+    badFrames = good ? 0 : badFrames + 1;
+    if (good && n >= 6 && !GEO.found) GEO.found = true; // 手牌讀得出來，就表示牌桌位置是對的
     // 一直讀不到手牌：重新找牌桌（視窗被移動、縮放、換方向時）
-    if (badFrames > 0 && badFrames % 6 === 0) { if (stream) chooseRotation(); else calibrate(); }
+    if (badFrames > 0 && badFrames % (GEO.found ? 6 : 2) === 0) { if (stream) chooseRotation(); else calibrate(); } // 還沒找到牌桌時找勤一點
     simpleStatus(n);
     return n;
   }
@@ -843,6 +919,28 @@
     for (i = 0; i < 24; i++) d2 += Math.abs(qa[i] - qt[i]);
     return dot - SIMW.w * d2 / 24;
   }
+  // 數字那一塊在 18×24 特徵圖裡的位置（手牌比例切法 / 牌河切法）
+  var NUMWIN = { h: { r0: 4, r1: 14, c0: 3, c1: 15 }, r: { r0: 1, r1: 9, c0: 3, c1: 15 } };
+  function localCorr(a, b, w) {
+    var n = 0, ma = 0, mb = 0, x, y, i;
+    for (y = w.r0; y < w.r1; y++) for (x = w.c0; x < w.c1; x++) { i = y * FW + x; ma += a[i]; mb += b[i]; n++; }
+    ma /= n; mb /= n;
+    var sab = 0, saa = 0, sbb = 0;
+    for (y = w.r0; y < w.r1; y++) for (x = w.c0; x < w.c1; x++) { i = y * FW + x; var p = a[i] - ma, q = b[i] - mb; sab += p * q; saa += p * p; sbb += q * q; }
+    return sab / (Math.sqrt(saa * sbb) || 1);
+  }
+  function manRerank(f, byLabel, view) {
+    var ls = Object.keys(byLabel).map(Number).filter(function (l) { return l < 34; }).sort(function (a, b) { return byLabel[b] - byLabel[a]; });
+    if (ls.length < 2 || ls[0] > 8) return;
+    var cand = ls.filter(function (l) { return l <= 8 && byLabel[l] > byLabel[ls[0]] - 0.12; });
+    if (cand.length < 2) return;
+    var w = NUMWIN[view === 'r' ? 'r' : 'h'], loc = {};
+    CFG.templates.forEach(function (t) {
+      if ((t.k || 'tile') !== 'tile' || cand.indexOf(t.l) < 0 || (view === 'r') !== (t.v === 'r')) return;
+      var c = localCorr(f.g, t.g, w); if (!(t.l in loc) || c > loc[t.l]) loc[t.l] = c;
+    });
+    cand.forEach(function (l) { if (l in loc) byLabel[l] = 0.5 * byLabel[l] + 0.5 * loc[l]; });
+  }
   var omUseTiles = { om1: false, om2: true, om3: false }; // 對家的副露是正面倒放，轉 180° 後可以直接用一般牌的範本
   // view：'h' 只比「手牌比例」切的範本，'r' 只比「牌河比例」切的範本；不給就全部比
   function classify(f, grp, view) {
@@ -856,13 +954,15 @@
       var s = similarity(f, t); if (!(t.l in byLabel) || s > byLabel[t.l]) byLabel[t.l] = s;
     });
     if (!any) return grp.indexOf('om') === 0 ? { l: -1, s: 0, low: true } : { l: LBL_E, s: 0, low: true, none: true };
+    // 萬子的數字（一二三五…）只差幾筆，整張比起來很像：前幾名都是萬子時，再只比「數字那一塊」
+    if (grp === 'tile' && view) manRerank(f, byLabel, view);
     var best = -9, bl = LBL_E, second = -9;
     Object.keys(byLabel).forEach(function (l) { var s = byLabel[l]; if (s > best) { second = best; best = s; bl = +l; } else if (s > second) second = s; });
     var thr = +$('#thr').value || 0.55, mg = 0.03;
     if (grp === 'digit') { thr = Math.min(thr, 0.35); mg = 0.12; }
     if (grp === 'wind') { thr = Math.min(thr, 0.4); mg = 0.1; }
     if (grp.indexOf('om') === 0) { thr = Math.max(thr, 0.72); mg = 0.06; }
-    return { l: bl, s: best, low: best < thr || (best - second < mg && Object.keys(byLabel).length > 1) };
+    return { l: bl, s: best, low: best < thr || (best - second < mg && Object.keys(byLabel).length > 1), all: byLabel };
   }
 
   var lastRec = {}, tableLum = 0;
@@ -907,14 +1007,20 @@
   }
   // 牌河的牌：用兩種切法各認一次——原本的切法比「牌河範本」，換成手牌比例的切法比「手牌範本」（換佈景、範本不夠時也認得）
   var RIVER_H = { dy: -0.181, h: 1.072, fill: 0.202 };
+  var RIVER_J = [[0, 0], [0, -0.06], [0, 0.06], [-0.07, 0], [0.07, 0]]; // 讀不清楚時上下左右挪一點再試（位置差幾個像素就會讀錯）
   function readRiverCell(cell, rot) {
     var a = readCell(cell, rot, 'tile', [[0, 0]], 'r');
     if (a.l === LBL_E && !a.low) return a;
     if (a.l < 34 && !a.low && a.s > 0.85) return a;
-    var hc = { x: cell.x, y: cell.y + RIVER_H.dy * cell.h, w: cell.w, h: RIVER_H.h * cell.h, fillTop: RIVER_H.fill };
-    var b = readCell(hc, rot, 'tile', [[0, 0]], 'h');
-    if (b.l === LBL_E) return a;
-    return b.s > a.s ? b : a;
+    var best = a;
+    for (var i = 0; i < RIVER_J.length; i++) {
+      var dx = RIVER_J[i][0] * cell.w, dy = RIVER_J[i][1] * cell.h;
+      if (i > 0) { var a2 = readCell({ x: cell.x + dx, y: cell.y + dy, w: cell.w, h: cell.h }, rot, 'tile', [[0, 0]], 'r'); if (a2.l < 34 && a2.s > best.s) best = a2; }
+      var b = readCell({ x: cell.x + dx, y: cell.y + dy + RIVER_H.dy * cell.h, w: cell.w, h: RIVER_H.h * cell.h, fillTop: RIVER_H.fill }, rot, 'tile', [[0, 0]], 'h');
+      if (b.l < 34 && b.s > best.s) best = b;
+      if (best.l < 34 && !best.low && best.s > 0.85) break;
+    }
+    return best;
   }
   function readRegion(k, quick) {
     var r = CFG.regions[k]; if (!r) return null;
@@ -926,7 +1032,7 @@
     var river = k.indexOf('disc') === 0 && grp === 'tile';
     return cellRects(r, k).map(function (cell) {
       var b = river ? readRiverCell(cell, r.rot) : readCell(cell, r.rot, grp, shifts, grp === 'tile' ? 'h' : undefined);
-      return { l: b.l, s: b.s, low: b.low, x: cell.x, y: cell.y, w: cell.w, h: cell.h, r: cell.r, c: cell.c, f: { g: b.f.g, c: b.f.c } };
+      return { l: b.l, s: b.s, low: b.low, x: cell.x, y: cell.y, w: cell.w, h: cell.h, r: cell.r, c: cell.c, f: { g: b.f.g, c: b.f.c }, all: k === 'melds0' ? b.all : undefined };
     });
   }
   // 對手的吃碰槓：一組一組往下讀；第 3 張後面本來是空隙，被蓋住就是槓（4 張）
@@ -987,11 +1093,13 @@
       var s = meanRGB(mapRect({ x: r.x + (i + 0.25) * cw, y: r.y + 0.028 * r.h, w: 0.5 * cw, h: 0.108 * r.h }, 'hand'));
       if (!s) return null; strips.push(s);
     }
-    var tileRef = strips[r.cols - 1], contrast = cdist(tileRef, ref);
-    if (contrast < 15) return null; // 最右邊沒有牌（或畫面太暗分不出來）
-    var isTile = strips.map(function (s) { return cdist(s, ref) > 0.5 * contrast && cdist(s, tileRef) < 0.6 * contrast; });
+    // 跟桌面差最多的那格當作「牌」的樣子；遊戲問吃碰時部分手牌會變暗，暗的牌跟桌面還是差很多，所以只看「像不像桌面」
+    var contrast = 0, tileRef = null;
+    strips.forEach(function (s) { var d = cdist(s, ref); if (d > contrast) { contrast = d; tileRef = s; } });
+    if (contrast < 15) return null; // 手牌那排沒有牌（或畫面太暗分不出來）
+    var isTile = strips.map(function (s) { return cdist(s, ref) > 0.45 * contrast; });
     var start = r.cols; while (start > 0 && isTile[start - 1]) start--;
-    return { start: start, contrast: contrast };
+    return { start: start, contrast: contrast, ref: ref, tileRef: tileRef };
   }
   function cellBright(c) { // 牌面最亮那一成的亮度
     var p = pxRect({ x: c.x + c.w * 0.2, y: c.y + c.h * 0.1, w: c.w * 0.6, h: c.h * 0.85 }); if (!p) return 0;
@@ -1007,7 +1115,21 @@
     var bestM = 0, start = 0;
     if (out.hand && out.melds0) {
       var geo = handStartGeo();
-      if (geo && geo.start > 0) { start = geo.start; bestM = Math.min(4, Math.ceil(start / 3)); }
+      if (geo && geo.start > 0) {
+        start = geo.start; bestM = Math.min(4, Math.ceil(start / 3)); out._hs = geo;
+        // 吃碰的位置真的有牌（不是桌面、發牌動畫）才算：每組三張的牌面都要不像桌面
+        var mr = CFG.regions.melds0, mcw = mr.w / mr.cols, okM = 0;
+        for (var g = 0; g < bestM; g++) {
+          var okg = true;
+          for (var q = 0; q < 3 && okg; q++) {
+            var body = meanRGB(mapRect({ x: mr.x + (3 * g + q + 0.25) * mcw, y: mr.y + 0.4 * mr.h, w: 0.5 * mcw, h: 0.3 * mr.h }, 'melds0'));
+            if (!body || cdist(body, geo.ref) < Math.max(8, 0.3 * geo.contrast)) okg = false; // 牌面有字，平均起來比手牌上緣暗一點，門檻放寬
+          }
+          if (!okg) break;
+          okM++;
+        }
+        bestM = okM;
+      }
       else if (!geo) {
         // 分不出來時：試 m=0..4，看哪種切法最像
         var bestScore = -9;
@@ -1053,6 +1175,30 @@
       i++;
     }
     return melds;
+  }
+  // 我的吃碰：每組 3 格一起看，在所有「碰（三張一樣）」「吃（同花色連三張，順序不拘）」裡挑整組最像的，
+  // 單張讀錯也不會整組不見（不然張數不對就不給建議）。槓的第 4 張疊在中間那張上面：看中間那張上方有沒有牌
+  var PERM3 = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], ownMeldConf = [];
+  function parseMeldsJoint(cells, m, hs) {
+    var res = [], r = CFG.regions.melds0;
+    for (var g = 0; g < m; g++) {
+      var cs = (cells || []).slice(3 * g, 3 * g + 3); if (cs.length < 3) break;
+      var sim = function (c, t) { return c.all && c.all[t] != null ? c.all[t] : (c.l === t ? c.s : -0.3); };
+      var best = null, t, sc;
+      for (t = 0; t < 34; t++) { sc = sim(cs[0], t) + sim(cs[1], t) + sim(cs[2], t); if (!best || sc > best.sc) best = { sc: sc, type: 'pon', tile: t }; }
+      for (var su = 0; su < 3; su++) for (var a = 0; a < 7; a++) {
+        var t0 = su * 9 + a;
+        for (var q = 0; q < 6; q++) { var p = PERM3[q]; sc = sim(cs[0], t0 + p[0]) + sim(cs[1], t0 + p[1]) + sim(cs[2], t0 + p[2]); if (sc > best.sc) best = { sc: sc, type: 'chi', tile: t0 }; }
+      }
+      var md = { type: best.type, tile: best.tile };
+      ownMeldConf[g] = best.sc / 3;
+      if (md.type === 'pon' && hs && r && r.w) { // 中間那張上方露出的是牌（不是桌面）→ 槓
+        var cw = r.w / r.cols, rgb = meanRGB(mapRect({ x: r.x + (3 * g + 1.25) * cw, y: r.y - (34 / 209) * r.h, w: 0.5 * cw, h: (27 / 209) * r.h }, 'melds0'));
+        if (rgb && cdist(rgb, hs.tileRef) < cdist(rgb, hs.ref)) md.type = 'mkong';
+      }
+      res.push(md);
+    }
+    return res;
   }
   function parseStack(cells) {
     var out = [], groups = cells.groups || [];
@@ -1113,6 +1259,8 @@
   }
 
   var pendingDealer = false, dealerSeen = false, prevDealer = null, streakPending = false;
+  var flowerCand = [{}, {}, {}, {}], lastAccept = null;
+  function flowerStable(s, v) { var c = flowerCand[s]; if (c.v === v) c.n++; else { c.v = v; c.n = 1; } return c.n >= 3; }
   var RAW = [[], [], [], []]; // 牌河原始位置（被擋住讀不到的格子先留 null）
   var meldSeen = [0, 0, 0, 0], lastHandKey = '', handUnsure = 0, overTiles = [], wallSeen = false, wallCand = null, wallCandN = 0;
   var lastHand = [], lastDrawn = null, lastOpp = [null, [], [], []];
@@ -1126,7 +1274,7 @@
     var allEmpty = [0, 1, 2, 3].every(function (s) { var c = rec['disc' + s]; return c && c.every(function (x) { return x.l === LBL_E && !x.low; }); });
     if (allEmpty && wall != null && wall > S.wallLeft + 8) {
       handEndSummary();
-      RAW = [[], [], [], []]; meldSeen = [0, 0, 0, 0];
+      RAW = [[], [], [], []]; meldSeen = [0, 0, 0, 0]; flowerCand = [{}, {}, {}, {}];
       prevDealer = dealerSeen ? S.dealer : null; dealerSeen = false; streakPending = prevDealer != null;
       ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims;
       pendingDealer = true; addLog('—— 新的一局 ——');
@@ -1139,20 +1287,23 @@
     // 遊戲在問要不要吃碰：記下亮著的牌；這時候手牌變暗，先不要更新手牌（免得算好的吃碰建議被洗掉）
     var hadQ = !!CLAIMQ;
     CLAIMQ = rec.prompt && (S.hand.length + 3 * S.melds[0].length === 13) ? { light: rec.prompt.light, at: Date.now() } : null;
+    var handHeld = false; lastAccept = null; // 這張畫面的手牌先不採用（等下一張確認）時，摸牌也先不動，免得「舊手牌＋新摸牌」湊成錯的 14 張
     if (rec.hand && !CLAIMQ) {
       lows += handLow;
       var guessCells = handCells.filter(function (c) { return c.l < 34 && (!c.low || c.s > 0.3); });
       var guess = guessCells.map(function (c) { return c.l; });
       var key = guess.join(',') + '|' + (rec._m || 0);
       var stable = key === lastHandKey; lastHandKey = key;
-      if (!quiet || (guess.length >= 4 && handLow <= 4 && (handLow === 0 || stable))) {
+      lastAccept = { n: guess.length, low: handLow, stable: stable, m: rec._m || 0 };
+      // 讀不太準的格子不能太多（發牌動畫、結算畫面時常常整排都讀不準）
+      if (!quiet || (guess.length >= 4 && handLow <= Math.min(4, Math.floor(guess.length / 3)) && (handLow === 0 || stable))) {
         ns.hand = guess;
-        ns.melds[0] = parseMelds(rec.melds0, rec._m);
+        ns.melds[0] = rec._hs ? parseMeldsJoint(rec.melds0, rec._m, rec._hs) : parseMelds(rec.melds0, rec._m);
         handUnsure = guessCells.filter(function (c) { return c.low; }).length;
         lastHand = guessCells;
-      }
+      } else handHeld = true;
     }
-    if (rec.drawn) {
+    if (rec.drawn && !handHeld && !CLAIMQ) {
       var dc = rec.drawn[0];
       if (!dc.low || (dc.l < 34 && dc.s > 0.3)) { ns.drawn = dc.l < 34 ? dc.l : null; lastDrawn = dc.l < 34 ? dc : null; } else lows++;
     }
@@ -1174,13 +1325,14 @@
           lastOpp[s] = rec['melds' + s];
         }
       }
-      if (s === 0 && rec.flow0) { // 我的花：數讀得很確定的花，只會變多
+      if (s === 0 && rec.flow0) { // 我的花：數讀得很確定的花，只會變多（連續幾張畫面都一樣才算，免得讀錯一次就卡住）
         var fc2 = rec.flow0.filter(function (c) { return c.l === LBL_F && !c.low; }).length;
-        ns.flowers[0] = quiet ? Math.max(ns.flowers[0], fc2) : fc2;
+        ns.flowers[0] = quiet ? (fc2 > ns.flowers[0] && flowerStable(0, fc2) ? fc2 : ns.flowers[0]) : fc2;
       }
     }
-    if (tableOK) { var ofl = oppFlowers(); for (s = 1; s < 4; s++) ns.flowers[s] = Math.max(ns.flowers[s], ofl[s]); }
-    for (s = 1; s < 4; s++) if (ns.discards[s].length > S.discards[s].length) LASTD = { s: s, t: ns.discards[s][ns.discards[s].length - 1], at: Date.now() };
+    if (tableOK) { var ofl = oppFlowers(); for (s = 1; s < 4; s++) if (ofl[s] > ns.flowers[s] && (!quiet || flowerStable(s, ofl[s]))) ns.flowers[s] = ofl[s]; }
+    // 剛剛有人打了一張（只多一張才算；一開始讀到整條牌河不算）
+    for (s = 1; s < 4; s++) if (ns.discards[s].length === S.discards[s].length + 1) LASTD = { s: s, t: ns.discards[s][ns.discards[s].length - 1], at: Date.now() };
     // 剩餘牌數只會變少（新的一局除外）；讀不到時用「上次的數 − 新打出的張數」估
     var newDisc = ns.discards.reduce(function (a, x) { return a + x.length; }, 0) - S.discards.reduce(function (a, x) { return a + x.length; }, 0);
     // 第一次讀到、或連續兩張畫面讀到一樣的數字，就直接採用（中途才開始分享時）
@@ -1285,7 +1437,7 @@
     var h = '';
     lastHand.forEach(function (c, i) { h += '<span class="tap" data-hi="' + i + '">' + tileHTML(c.l, 'smt' + (c.low ? ' unsure' : '')) + '</span>'; });
     if (S.drawn != null) h += ' <span class="tap" data-hd="1">' + tileHTML(S.drawn, 'smt hl' + (lastDrawn && lastDrawn.low ? ' unsure' : '')) + '</span>';
-    S.melds[0].forEach(function (x) { h += ' <span class="meld">' + AI.meldTiles(x).map(function (t) { return tileHTML(t, 'smt'); }).join('') + '</span>'; });
+    S.melds[0].forEach(function (x, j) { var un = ownMeldConf[j] != null && ownMeldConf[j] < 0.6 ? ' unsure' : ''; h += ' <span class="meld">' + AI.meldTiles(x).map(function (t) { return tileHTML(t, 'smt' + un); }).join('') + '</span>'; });
     $('#sHand').innerHTML = h || '<span class="muted">（還沒讀到）</span>';
     markRecTile();
     // 對手的吃碰：看不清的牌顯示「?」，點一下就能教
@@ -1354,7 +1506,7 @@
     setTimeout(function () { $('#live').checked = true; $('#live').onchange(); }, 900);
   };
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
-  function resetGame() { CLAIMQ = null; LASTD = null; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; meldSeen = [0, 0, 0, 0]; overTiles = []; wallSeen = false; wallCand = null; wallCandN = 0; renderLog(); }
+  function resetGame() { CLAIMQ = null; LASTD = null; flowerCand = [{}, {}, {}, {}]; stepN = 0; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; meldSeen = [0, 0, 0, 0]; overTiles = []; wallSeen = false; wallCand = null; wallCandN = 0; renderLog(); }
 
   // 給自動測試／產生範本用
   window.MJDEBUG = {
@@ -1362,6 +1514,9 @@
     redFrac: function (k) { return redFrac(k); }, handEvidence: function () { measureTable(); return handEvidence(); }, calibrate: function () { return calibrate(); }, liveStep: function () { return liveStep(); }, geo: function () { return GEO; }, setGeo: function (g) { GEO = g; RES = { x: 0, y: 0 }; },
     tileFrac: function (c) { return tileFrac(c); }, oppFlowers: function () { measureTable(); return oppFlowers(); },
     readRegion: function (k) { measureTable(); return readRegion(k); }, handStartGeo: function () { return handStartGeo(); },
+    barMeasure: function (g) { return barMeasure(g || GEO); }, barRefine: function (g) { return barRefine(g || GEO); },
+    top3: function (k, i, view) { var R = CFG.regions[k], c = cellRects(R, k)[i]; if (view === 'h' && k.indexOf('disc') === 0) c = { x: c.x, y: c.y + RIVER_H.dy * c.h, w: c.w, h: RIVER_H.h * c.h, fillTop: RIVER_H.fill }; measureTable(); var r = classify(features(c, R.rot), 'tile', view); return Object.keys(r.all).map(function (l) { return [+l, r.all[l]]; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 4); },
+    acc: function () { return lastAccept; },
     adv: function () { return ADV; }, claimQ: function () { return CLAIMQ; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
     cellFeat: function (k, i, view) { // 給產生範本用：第 i 格用某種切法的特徵
       var R = CFG.regions[k], c = cellRects(R, k)[i];
