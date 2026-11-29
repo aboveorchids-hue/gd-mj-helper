@@ -173,9 +173,9 @@ var AI = (function () {
       var won = null;
       function draw() { if (bl <= 0) return -1; var j = (rnd() * bl) | 0, x = bag[j]; bag[j] = bag[bl - 1]; bl--; return x; }
       for (var r = 0; r < rounds && !won; r++) {
-        var sh = MJ.shanten(c, m);
-        // 其他三家各打一張
-        for (var o = 0; o < 3 && !won; o++) {
+        var sh = MJ.shanten(c, m), skipOthers = r === 0 && opts.drawFirst;
+        // 其他三家各打一張（槓完先補一張，不用等）
+        for (var o = 0; o < 3 && !won && !skipOthers; o++) {
           var d = draw(); if (d < 0) break;
           if (sh === 0 && c[d] < 4 && rnd() < RON_SEEN) {
             c[d]++;
@@ -187,11 +187,11 @@ var AI = (function () {
           }
         }
         if (won) break;
-        if (rnd() < Math.min(0.35, endHaz * (1 + r * 0.08))) break; // 別家先胡
+        if (!skipOthers && rnd() < Math.min(0.35, endHaz * (1 + r * 0.08))) break; // 別家先胡
         var x = draw(); if (x < 0) break;
         c[x]++;
         if (MJ.shanten(c, m) === -1) {
-          var v2 = winValue(st, { hand: toList(c), melds: st.melds[0], winTile: x, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: bl === 0 }, flowers);
+          var v2 = winValue(st, { hand: toList(c), melds: st.melds[0], winTile: x, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: bl === 0, rinshan: skipOthers }, flowers);
           if (v2 && v2.ok) { won = v2; break; }
         }
         var dd = greedyDiscard(c, m);
@@ -261,6 +261,136 @@ var AI = (function () {
     list.forEach(function (x) { x.cost = x.s === minS ? 2 : x.s === minS + 1 ? 1 : 0.05; });
     return list;
   }
-  return { advise: advise, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan };
+  // ---------- 別人打牌時：要不要糊／槓／碰／吃 ----------
+  // 在「等別人打牌」（暗牌＋副露 = 13 張、沒有摸牌）時先算好：每張可能被打出來的牌，叫了值多少、不叫值多少
+  function claimPlan(st) {
+    var m = st.melds[0].length;
+    if (st.drawn != null || st.hand.length + 3 * m !== 13) return null;
+    var c = MJ.toCounts(st.hand), unseen = unseenCounts(st), s0 = MJ.shanten(c, m);
+    var isDealer = st.dealer === 0, db = MJ.dealerBonus(st.streak), fl = st.flowers[0] || 0;
+    var tiles = [];
+    for (var t = 0; t < 34; t++) {
+      if (unseen[t] <= 0) continue; // 四張都看得到了，不會再有人打
+      var e = { tile: t, ron: null, opts: [] };
+      if (c[t] < 4) {
+        c[t]++;
+        if (MJ.shanten(c, m) === -1) {
+          var r = MJ.scoreHand({ hand: toList(c), melds: st.melds[0], winTile: t, selfDraw: false, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: unseen[t] === 1, haitei: st.wallLeft <= 0 });
+          if (r) e.ron = { fan: r.fan, ok: MJ.qualifies(r.fan, isDealer), list: r.list, pay: r.fan + fl + (isDealer ? db : 0), payFromDealer: r.fan + fl + db };
+        }
+        c[t]--;
+      }
+      if (c[t] >= 2) e.opts.push({ kind: 'pon', use: [t, t], meld: { type: 'pon', tile: t } });
+      if (c[t] >= 3) e.opts.push({ kind: 'kong', use: [t, t, t], meld: { type: 'mkong', tile: t } });
+      if (t < 27) { // 吃：只有上家打的才能吃
+        var n = MJ.numOf(t);
+        [[-2, -1], [-1, 1], [1, 2]].forEach(function (d) {
+          if (n + d[0] < 1 || n + d[1] > 9) return;
+          var a = t + d[0], b = t + d[1];
+          if (c[a] && c[b]) e.opts.push({ kind: 'chi', use: [a, b], meld: { type: 'chi', tile: Math.min(a, t) } });
+        });
+      }
+      if (e.ron || e.opts.length) tiles.push(e);
+    }
+    var plan = { s0: s0, tiles: tiles };
+    planUnits(st, plan);
+    return plan;
+  }
+  function afterClaim(st, o) {
+    var hand = st.hand.slice();
+    o.use.forEach(function (x) { var k = hand.indexOf(x); if (k >= 0) hand.splice(k, 1); });
+    var melds = st.melds.map(function (ms, i) { return i === 0 ? ms.concat([o.meld]) : ms; });
+    return { hand: hand, drawn: null, melds: melds, discards: st.discards, flowers: st.flowers, roundWind: st.roundWind, seatWind: st.seatWind, dealer: st.dealer, streak: st.streak, wallLeft: st.wallLeft, tenpai: st.tenpai, riskWeight: st.riskWeight, sims: st.sims };
+  }
+  // 要模擬的工作：不叫（那張被打出去後照常摸牌）、叫了以後打某張、槓了以後補一張
+  function planUnits(st, plan) {
+    var units = [], m = st.melds[0].length;
+    plan.tiles.forEach(function (e) {
+      if (!e.opts.length) return;
+      units.push({ key: 'p' + e.tile, kind: 'pass', t: e.tile, cost: 1 });
+      e.opts.forEach(function (o, oi) {
+        if (o.kind === 'kong') { units.push({ key: 'k' + e.tile + '_' + oi, kind: 'kong', t: e.tile, oi: oi, cost: 1 }); return; }
+        var s2 = afterClaim(st, o), c2 = MJ.toCounts(s2.hand), unseen2 = unseenCounts(s2), list = [];
+        for (var d = 0; d < 34; d++) if (c2[d]) { c2[d]--; var uk = MJ.ukeire(c2, m + 1, unseen2); list.push({ d: d, s: uk.shanten, uke: uk.count }); c2[d]++; }
+        var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
+        o.minS = minS;
+        // 叫了向聽數也沒有變少（沒有變快）：不用叫，也不用模擬
+        if (minS >= plan.s0 && !(plan.s0 === 0 && minS === 0)) { o.skip = true; return; }
+        var minL = list.filter(function (x) { return x.s === minS; });
+        o.cands = minL.slice().sort(function (a, b) { return b.uke - a.uke; }).slice(0, 3);
+        // 也試「一樣快的牌裡最安全的那張」（不叫的那邊也是這樣估風險，比較才公平）
+        var dg = dangerTable(s2), safest = minL.slice().sort(function (a, b) { return dg.perTile[a.d].risk - dg.perTile[b.d].risk; })[0];
+        if (safest && o.cands.indexOf(safest) < 0) o.cands.push(safest);
+        o.cands.forEach(function (x) { units.push({ key: 'c' + e.tile + '_' + oi + '_' + x.d, kind: 'claim', t: e.tile, oi: oi, d: x.d, cost: 1 }); });
+      });
+    });
+    plan.units = units;
+  }
+  function claimEval(st, keys, sims) {
+    var plan = claimPlan(st); if (!plan) return [];
+    var danger = dangerTable(st), tp = [0, danger.opp[1].tenpai, danger.opp[2].tenpai, danger.opp[3].tenpai];
+    var out = [];
+    plan.units.forEach(function (u) {
+      if (keys && keys.indexOf(u.key) < 0) return;
+      var e = plan.tiles.filter(function (x) { return x.tile === u.t; })[0], r;
+      if (u.kind === 'pass') {
+        var unseen = unseenCounts(st); unseen[u.t] = Math.max(0, unseen[u.t] - 1); // 被打出去那張就看得到了
+        r = simulate(st, MJ.toCounts(st.hand), unseen, { sims: sims, tp: tp });
+      } else {
+        var o = e.opts[u.oi], s2 = afterClaim(st, o), un2 = unseenCounts(s2), c2 = MJ.toCounts(s2.hand);
+        if (u.kind === 'kong') r = simulate(s2, c2, un2, { sims: sims, tp: tp, drawFirst: true });
+        else { c2[u.d]--; r = simulate(s2, c2, un2, { sims: sims, tp: tp }); }
+      }
+      out.push({ key: u.key, ev: r.ev, se: r.se, pWin: r.pWin, avgFan: r.avgFan });
+    });
+    return out;
+  }
+  // 不叫的話，下一次也要打一張：在「打了不會變慢」的牌裡挑最安全的，估它的風險（跟「叫了以後打最好的那張」比才公平）
+  function nextRisk(c, m, danger) {
+    var list = [];
+    for (var t = 0; t < 34; t++) { if (!c[t]) continue; c[t]--; list.push({ t: t, s: MJ.shanten(c, m) }); c[t]++; }
+    if (!list.length) return 0;
+    var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
+    return Math.min.apply(null, list.filter(function (x) { return x.s === minS; }).map(function (x) { return danger.perTile[x.t].risk; }));
+  }
+  // 把模擬結果整理成「每張牌：要不要叫、叫了打哪張」
+  function claimSummary(st, plan, res) {
+    var rw = st.riskWeight == null ? 1.2 : st.riskWeight, m = st.melds[0].length;
+    var danger = dangerTable(st), riskNext = nextRisk(MJ.toCounts(st.hand), m, danger);
+    return plan.tiles.map(function (e) {
+      var row = { tile: e.tile, ron: e.ron, opts: [], pass: null, best: null, action: 'pass', close: false };
+      var p = res['p' + e.tile];
+      if (p) row.pass = { ev: p.ev, se: p.se, pWin: p.pWin, score: p.ev - rw * riskNext };
+      e.opts.forEach(function (o, oi) {
+        var x = { kind: o.kind, use: o.use, meld: o.meld, skip: !!o.skip, minS: o.minS };
+        var s2 = afterClaim(st, o), d2 = dangerTable(s2);
+        if (o.kind === 'kong') {
+          var k = res['k' + e.tile + '_' + oi];
+          if (k) { x.ev = k.ev; x.se = k.se; x.pWin = k.pWin; x.score = k.ev - rw * nextRisk(MJ.toCounts(s2.hand), m + 1, d2); }
+        } else if (!o.skip) {
+          (o.cands || []).forEach(function (cd) {
+            var r = res['c' + e.tile + '_' + oi + '_' + cd.d]; if (!r) return;
+            var sc = r.ev - rw * d2.perTile[cd.d].risk;
+            if (x.score == null || sc > x.score) { x.score = sc; x.ev = r.ev; x.se = r.se; x.pWin = r.pWin; x.discard = cd.d; x.pDeal = d2.perTile[cd.d].p; x.shanten = cd.s; x.uke = cd.uke; }
+          });
+        }
+        row.opts.push(x);
+      });
+      // 比「叫了最好的打法」跟「不叫」：上家打的吃碰槓都可以，下家、對家打的只能碰槓
+      function decide(list) {
+        var sc = list.filter(function (x) { return x.score != null; }).sort(function (a, b) { return b.score - a.score; });
+        if (!sc.length || !row.pass) return { action: 'pass', best: sc[0] || null, close: false };
+        var b = sc[0], band = Math.sqrt((b.se || 0) * (b.se || 0) + (row.pass.se || 0) * (row.pass.se || 0));
+        return { action: b.score > row.pass.score + 0.5 * band ? b.kind : 'pass', best: b, close: Math.abs(b.score - row.pass.score) <= band };
+      }
+      row.up = decide(row.opts);
+      row.other = decide(row.opts.filter(function (x) { return x.kind !== 'chi'; }));
+      row.best = row.up.best; row.close = row.up.close;
+      row.action = e.ron && e.ron.ok ? 'ron' : row.up.action;
+      return row;
+    });
+  }
+  return { advise: advise, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
+    claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, afterClaim: afterClaim };
 })();
 if (typeof module !== 'undefined') module.exports = AI;

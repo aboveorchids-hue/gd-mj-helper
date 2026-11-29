@@ -68,6 +68,24 @@ body:not(.adv) .advOnly{display:none!important}
 .simple{margin-top:8px}.sGo{font-size:22px;padding:14px 34px;border-radius:14px}
 .sGrid{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start;margin-top:8px}
 .sBig{font-size:30px;font-weight:800;display:flex;align-items:center;gap:12px}.sBig .tile{width:52px;height:70px}.sBig .tile b{font-size:28px}
+/* 簡單模式的建議：一眼看得到 */
+#sAdvice{margin:10px 0 6px}
+.tile.huge{width:84px;height:112px;border-radius:12px;border-width:2px;box-shadow:0 4px 0 #c9bfa6}.tile.huge b{font-size:50px}.tile.huge i{font-size:20px;margin-top:4px}.tile.hon.huge b{font-size:54px}
+.tile.big{width:56px;height:76px;border-radius:9px}.tile.big b{font-size:32px}.tile.big i{font-size:14px}.tile.hon.big b{font-size:34px}
+.tile.mid{width:38px;height:52px;border-radius:7px}.tile.mid b{font-size:22px}.tile.mid i{font-size:11px}.tile.hon.mid b{font-size:23px}
+.dMain{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.dLab{font-size:46px;font-weight:900}.dSub{font-size:15px;color:var(--mut);line-height:1.5}
+.banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-radius:14px;padding:10px 14px;margin:0 0 8px;color:#fff;font-weight:800;font-size:20px}
+.banner .bw{font-size:40px;font-weight:900}.banner .bs{font-size:17px;font-weight:600}
+.banner.go{background:#0a7d5a}.banner.no{background:#4a4a4f}.banner.ron{background:#c0261b}.banner.wait{background:#8a6d1a}
+.banner .tile{color:#222}.banner .tile.man{color:#c0261b}.banner .tile.pin{color:#1d58b8}.banner .tile.sou{color:#147a3b}.banner .tile.red{color:#c0261b}.banner .tile.grn{color:#147a3b}.banner .tile.blu{color:#4a6fa5}
+.cHead{font-weight:700;margin:6px 0 2px}.cRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0;font-size:19px}.cRow b{font-size:22px}.cRow.ron b{color:#c0261b}.cRow.go b{color:var(--acc)}.cRow.no{font-size:15px;color:var(--mut)}.cRow .arrow{font-size:17px;color:var(--mut)}
+.sWarn{background:#fff1d6;color:#7a4b00;border-radius:10px;padding:6px 10px;margin-bottom:8px;font-size:14px}
+@media (prefers-color-scheme:dark){.sWarn{background:#4a3500;color:#ffd58a}}
+.tile.rec{outline:4px solid #ff2d55;outline-offset:2px;position:relative}
+.sHandRow{padding-top:16px}
+.tile.rec::after{content:'打';position:absolute;top:-22px;left:50%;transform:translateX(-50%);background:#ff2d55;color:#fff;font-size:12px;font-weight:800;border-radius:6px;padding:1px 6px}
+.sHandRow .tile.smt{width:30px;height:41px}.sHandRow .tile.smt b{font-size:17px}
+#sDiagBox{margin-top:8px}#sDiagBox canvas{display:block;margin-top:6px}
 #sThumb{border-radius:8px;background:#000;max-width:260px}.tile.unsure{outline:3px solid #ff9500;outline-offset:-1px}.oppSeat{margin-right:14px;display:inline-flex;align-items:center;gap:3px}#sDiag{max-width:260px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#222;color:#fff;padding:10px 16px;border-radius:12px;max-width:90vw;opacity:0;transition:.25s;pointer-events:none;z-index:30;font-size:14px}#toast.on{opacity:1;transform:translateX(-50%)}
 </style>
@@ -90,15 +108,11 @@ body:not(.adv) .advOnly{display:none!important}
     <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
     <button class="sm" id="sMore" style="margin-left:auto">進階</button>
   </div>
-  <div class="sGrid">
-    <div>
-      <div id="sAdvice"><div class="muted">還沒有建議</div></div>
-      <div class="row"><span class="lab">手牌</span><span class="tiles" id="sHand"></span></div>
-      <div class="row mini" id="sOpp"></div>
-      <div class="mini" id="sInfo"></div>
-    </div>
-    <div><canvas id="sThumb" width="260" height="347"></canvas><div class="mini" id="sDiag"></div></div>
-  </div>
+  <div id="sAdvice"><div class="muted">還沒有建議</div></div>
+  <div class="row sHandRow"><span class="tiles" id="sHand"></span></div>
+  <div class="row mini" id="sOpp"></div>
+  <div class="mini" id="sInfo"></div>
+  <details id="sDiagBox"><summary class="mini">畫面診斷（讀牌的框有沒有對準）</summary><canvas id="sThumb" width="260" height="347"></canvas><div class="mini" id="sDiag"></div></details>
 </section>
 <!-- ===== 牌局 ===== -->
 <section id="pGame" class="page on advOnly">
@@ -210,7 +224,8 @@ body:not(.adv) .advOnly{display:none!important}
     <ol class="steps">
       <li>用 Safari 開這個網頁，跟遊戲一起放在畫面上（幕前調度）。遊戲視窗放哪裡、多大都可以，它會自己找牌桌在哪裡。</li>
       <li>按「開始」，選分享整個螢幕。進到牌桌後，縮圖上的紅框會套在你的手牌上。</li>
-      <li>輪到你摸牌時（手牌＋摸牌＝14 張）會出建議。</li>
+      <li>輪到你打牌時（手牌＋摸牌＝14 張），上面會用大字寫「打 哪張」，手牌那排也會把那張框起來。</li>
+      <li>等別人打牌時（13 張），會先算好「別人打哪張要胡／碰／槓／吃、叫了之後打哪張」。遊戲跳出吃碰按鈕時（手牌變暗），會直接用大字告訴你這次要不要叫。</li>
       <li>讀錯的牌（尤其是橘框、不太確定的）點一下，選正確的牌，它就記住了，下次會認得。對手吃碰看不清的「?」也一樣。</li>
       <li>如果移動或縮放了遊戲視窗，讀不到手牌幾秒後它會自己重新找；也可以到「進階 → 讀牌」按「重新找牌桌」。</li>
     </ol>
@@ -231,7 +246,7 @@ body:not(.adv) .advOnly{display:none!important}
     </ul>
     <h3>目前的限制</h3>
     <ul class="steps">
-      <li>模擬裡自己不吃不碰（只摸牌），所以碰碰和、混一色這類靠副露的牌，胡率會算得偏低。</li>
+      <li>吃碰建議只比較「這一次叫不叫」；之後的模擬裡還是只摸牌、不再吃碰，所以碰碰和這類要一直吃碰的牌，胡率會算得偏低。</li>
       <li>模擬的打法以快聽牌為主，不會刻意做大牌。</li>
       <li>還不會用結算畫面回頭檢查整局紀錄。</li>
       <li>牌桌如果有透視角度，辨識會比較差，要多標範本。</li>
