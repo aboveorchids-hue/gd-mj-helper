@@ -68,7 +68,7 @@ body:not(.adv) .advOnly{display:none!important}
 .simple{margin-top:8px}.sGo{font-size:22px;padding:14px 34px;border-radius:14px}
 .sGrid{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start;margin-top:8px}
 .sBig{font-size:30px;font-weight:800;display:flex;align-items:center;gap:12px}.sBig .tile{width:52px;height:70px}.sBig .tile b{font-size:28px}
-#sThumb{border-radius:8px;background:#000;max-width:150px}
+#sThumb{border-radius:8px;background:#000;max-width:260px}#sDiag{max-width:260px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#222;color:#fff;padding:10px 16px;border-radius:12px;max-width:90vw;opacity:0;transition:.25s;pointer-events:none;z-index:30;font-size:14px}#toast.on{opacity:1;transform:translateX(-50%)}
 </style>
 </head>
@@ -96,7 +96,7 @@ body:not(.adv) .advOnly{display:none!important}
       <div class="row"><span class="lab">手牌</span><span class="tiles" id="sHand"></span></div>
       <div class="mini" id="sInfo"></div>
     </div>
-    <canvas id="sThumb" width="150" height="200"></canvas>
+    <div><canvas id="sThumb" width="260" height="347"></canvas><div class="mini" id="sDiag"></div></div>
   </div>
 </section>
 <!-- ===== 牌局 ===== -->

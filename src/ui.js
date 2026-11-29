@@ -824,7 +824,18 @@
     if (S.drawn != null) h += ' ' + tileHTML(S.drawn, 'smt hl');
     $('#sHand').innerHTML = h || '<span class="muted">（還沒讀到）</span>';
     $('#sInfo').textContent = '圈風 ' + WINDS[S.roundWind] + '・門風 ' + WINDS[S.seatWind] + '・莊家 ' + SEATS[S.dealer] + '・剩 ' + S.wallLeft + ' 張';
-    if (stream) { var c = $('#sThumb'); var w = 150, hh = Math.round(w * frame.height / Math.max(1, frame.width)); c.width = w; c.height = hh; c.getContext('2d').drawImage(frame, 0, 0, w, hh); }
+    if (stream) {
+      // 縮圖上畫出手牌、摸牌、剩餘牌數的框：框沒對準牌，就是位置或大小不對
+      var c = $('#sThumb'), w = 260, hh = Math.round(w * frame.height / Math.max(1, frame.width)); c.width = w; c.height = hh;
+      var x = c.getContext('2d'); x.drawImage(frame, 0, 0, w, hh);
+      ['hand', 'drawn', 'wall', 'seat', 'disc0', 'disc1', 'disc2', 'disc3'].forEach(function (k) {
+        var r = CFG.regions[k]; if (!r || !r.w) return;
+        x.strokeStyle = k === 'hand' ? '#ff2d55' : '#00c8ff'; x.lineWidth = k === 'hand' ? 2 : 1;
+        x.strokeRect(r.x * w, r.y * hh, r.w * w, r.h * hh);
+      });
+      var vw = video.videoWidth, vh = video.videoHeight;
+      $('#sDiag').textContent = '分享畫面 ' + vw + '×' + vh + '・轉向 ' + ({ 0: '不轉', 1: '順時針 90°', '-1': '逆時針 90°' })[rotDir] + '・讀到 ' + n + ' 張手牌・' + new Date().toLocaleTimeString();
+    }
   }
   $('#sStart').onclick = async function () {
     if (stream) { stopShare(); $('#sStart').textContent = '開始'; simpleStatus(0); return; }
