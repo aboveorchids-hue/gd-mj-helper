@@ -1704,6 +1704,7 @@
       alert('記住了：之後會認得這張');
     }, {});
   }
+  var dirKey = '', dirText = '';
   function simpleStatus(n) {
     var el = $('#sStatus'); if (!el) return;
     if (!stream) el.textContent = '還沒開始';
@@ -1730,6 +1731,14 @@
     }
     $('#sOpp').innerHTML = o;
     var warn = overTiles.length ? '⚠ ' + overTiles.join('、') + ' 看到超過 4 張，可能有讀錯' : '';
+    // 目前的方向（前三名）：做得出來的機率、值幾番
+    var dk = JSON.stringify([S.hand, S.drawn, S.melds[0], S.discards, S.melds, S.wallLeft]);
+    if (dk !== dirKey) {
+      dirKey = dk; var ds = AI.directions(S), ok = ds ? ds.filter(function (d) { return d.p >= 0.005; }).slice(0, 3) : [];
+      dirText = !ds ? '' : ok.length ? '方向：' + ok.map(function (d) { return d.name + ' ' + Math.round(d.p * 100) + '%（' + d.fan + '番）'; }).join('・')
+        : ds.length ? '方向：常見牌型都很難湊夠番（最接近的是' + ds.slice().sort(function (a, b) { return a.shanten - b.shanten; })[0].name + '，還差 ' + (ds.slice().sort(function (a, b) { return a.shanten - b.shanten; })[0].shanten + 1) + ' 步）' : '方向：吃碰的牌已經湊不出夠番的牌型';
+    }
+    $('#sDir').textContent = dirText;
     $('#sInfo').textContent = '圈風 ' + WINDS[S.roundWind] + '・門風 ' + WINDS[S.seatWind] + '・莊家 ' + SEATS[S.dealer] + (S.streak ? '（連 ' + S.streak + '）' : '') + '・剩 ' + S.wallLeft + ' 張' + (warn ? '　' + warn : '');
     if (stream && frame.width && $('#sDiagBox').open) {
       // 縮圖上畫出讀牌的框：框沒對準牌，就是位置或大小不對

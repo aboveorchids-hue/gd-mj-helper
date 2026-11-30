@@ -468,7 +468,59 @@ var AI = (function () {
       return row;
     });
   }
-  return { advise: advise, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
+  // ---------- 方向：照每種牌型各自算「還差幾步、進張幾張、牌摸完前做得出來的機率、值幾番」 ----------
+  // 吃碰過的牌要符合那個方向（例如做清一色，副露也要同一門）；不屬於那個方向的手牌當成之後要換掉的牌
+  function pongShanten(c, m) { var need = 4 - m, t = 0, p = 0; for (var i = 0; i < 34; i++) { if (c[i] >= 3) t++; else if (c[i] === 2) p++; } t = Math.min(t, need); return 2 * need - 2 * t - Math.min(p, need - t + 1); }
+  function pairsShanten(c) { var p = 0, k = 0; for (var i = 0; i < 34; i++) { if (c[i]) k++; if (c[i] >= 2) p++; } return 6 - Math.min(7, p) + Math.max(0, 7 - k); }
+  var SUITN = ['萬', '筒', '索'];
+  function dirDefs(st) {
+    var ms = st.melds[0] || [], open = isOpen(ms), mt = []; ms.forEach(function (x) { mt = mt.concat(meldTiles(x)); });
+    var simple = function (t) { return t < 27 && MJ.numOf(t) >= 2 && MJ.numOf(t) <= 8; };
+    // 已經碰出來的字牌刻子本身就有番（箭刻 1、門風刻／圈風刻 3），每個方向都加上
+    var bonus = 0; ms.forEach(function (x) { if (x.type === 'chi' || x.tile == null || x.tile < 27) return; if (x.tile >= 31) bonus += 1; if (x.tile === 27 + st.seatWind) bonus += 3; if (x.tile === 27 + st.roundWind) bonus += 3; });
+    var defs = [];
+    if (!open) defs.push({ name: '門清', fan: 3, keep: function () { return true; }, sh: MJ.shanten });
+    defs.push({ name: '斷么', fan: 3 + (open ? 0 : 3), ok: mt.every(simple), keep: simple, sh: MJ.shanten });
+    for (var su = 0; su < 3; su++) (function (su) {
+      var inSu = function (t) { return t < 27 && MJ.suitOf(t) === su; };
+      defs.push({ name: '混一色' + SUITN[su], fan: 5 + (open ? 0 : 3), ok: mt.every(function (t) { return inSu(t) || t >= 27; }), keep: function (t) { return inSu(t) || t >= 27; }, sh: MJ.shanten });
+      defs.push({ name: '清一色' + SUITN[su], fan: 10 + (open ? 0 : 3), ok: mt.every(inSu), keep: inSu, sh: MJ.shanten });
+    })(su);
+    defs.push({ name: '碰碰和', fan: 5 + (open ? 0 : 3), ok: ms.every(function (x) { return x.type !== 'chi'; }), keep: function () { return true; }, sh: pongShanten });
+    if (!ms.length) defs.push({ name: '七對', fan: 10, keep: function () { return true; }, sh: function (c) { return pairsShanten(c); } });
+    defs.forEach(function (d) { if (d.name !== '七對') d.fan += bonus; });
+    return defs.filter(function (d) { return d.ok !== false; });
+  }
+  function dirEval(d, c13, m, unseen) {
+    var c = c13.map(function (n, t) { return d.keep(t) ? n : 0; }), s0 = d.sh(c, m), uke = 0;
+    for (var t = 0; t < 34; t++) {
+      if (!d.keep(t) || !unseen[t] || c[t] >= 4) continue;
+      c[t]++; if (d.sh(c, m) < s0) uke += unseen[t]; c[t]--;
+    }
+    return { s: s0, uke: uke };
+  }
+  function directions(st) {
+    var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
+    var m = st.melds[0].length, n = all.length + 3 * m;
+    if (n !== 13 && n !== 14) return null;
+    var c = MJ.toCounts(all), danger = dangerTable(st), gp = gameParams(st, danger), out = [];
+    dirDefs(st).forEach(function (d) {
+      var best = null;
+      if (n === 14) {
+        for (var t = 0; t < 34; t++) {
+          if (!c[t]) continue; c[t]--;
+          var e = dirEval(d, c, m, gp.unseen); e.discard = t;
+          if (!best || e.s < best.s || (e.s === best.s && e.uke > best.uke) || (e.s === best.s && e.uke === best.uke && !d.keep(t) && d.keep(best.discard))) best = e;
+          c[t]++;
+        }
+      } else best = dirEval(d, c, m, gp.unseen);
+      var p = best.s < 0 ? 1 : winProb(best.s, best.uke, best.s === 0 ? best.uke : 5 * gp.N / 123, gp);
+      out.push({ name: d.name, fan: d.fan, shanten: best.s, uke: best.uke, discard: best.discard, p: p, ev: p * winValueEst(st, d.fan) });
+    });
+    out.sort(function (a, b) { return b.ev - a.ev; });
+    return out;
+  }
+  return { advise: advise, directions: directions, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
     claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, afterClaim: afterClaim, winProb: winProb, gameParams: gameParams };
 })();
 if (typeof module !== 'undefined') module.exports = AI;
