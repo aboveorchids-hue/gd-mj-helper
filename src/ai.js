@@ -221,10 +221,11 @@ var AI = (function () {
   // s：打完後的向聽；u：進張張數；w：聽牌後等幾張；T：我還能摸幾次
   // 第一步用這手牌真正的進張；之後幾步的進張用一般手牌的平均（越接近聽牌，有用的牌越少）
   var UTYP = [5, 20, 32, 44, 54, 62, 68, 72, 76];
-  function winProb(s, u, w, gp, T) {
+  // rate：之後幾步的有效牌比一般手牌少多少（例如清一色只有一門的牌有用、三色要等特定幾張）
+  function winProb(s, u, w, gp, T, rate) {
     if (s < 0) return 1;
     T = T == null ? gp.T : T;
-    var sc = gp.N / 123, a = [];
+    var sc = gp.N / 123 * (rate == null ? 1 : rate), a = [];
     for (var k = 1; k <= s; k++) a[k] = Math.min(0.9, (k === s ? u : UTYP[Math.min(8, k)] * sc) / gp.N);
     var pw = Math.min(0.9, (s === 0 ? u : w) / gp.N * 1.9); // 聽牌後：自摸＋別人放槍
     var cur = []; for (k = 0; k <= s; k++) cur.push(0); cur[s] = 1;
@@ -268,19 +269,119 @@ var AI = (function () {
     if (c[t] >= 2) v += 1.5;
     return v;
   }
+  // ---------- 方向（牌型）：每種牌型各自算「還差幾步、進張、牌摸完前做得出來的機率、值幾番」 ----------
+  // 吃碰過的牌要跟那個方向合得來；不屬於那個方向的手牌，當成之後要換掉的牌
+  var SUITN = ['萬', '筒', '索'];
+  // 只准用某些刻子、順子、將的向聽數（斷么、全帶么用）
+  function blockShanten(c, m, R) {
+    var cc = c.slice(), best = 8;
+    function dfs(i, me, ta, pr) {
+      while (i < 34 && cc[i] === 0) i++;
+      if (i >= 34) { var s = 8 - 2 * me - Math.min(ta, 4 - me) - pr; if (s < best) best = s; return; }
+      if (cc[i] >= 3 && R.trip(i)) { cc[i] -= 3; dfs(i, me + 1, ta, pr); cc[i] += 3; }
+      if (i < 27 && i % 9 <= 6 && cc[i + 1] && cc[i + 2] && R.seq(i)) { cc[i]--; cc[i + 1]--; cc[i + 2]--; dfs(i, me + 1, ta, pr); cc[i]++; cc[i + 1]++; cc[i + 2]++; }
+      if (cc[i] >= 2) {
+        cc[i] -= 2;
+        if (!pr && R.pair(i)) dfs(i, me, ta, 1);
+        if (me + ta < 4 && R.trip(i)) dfs(i, me, ta + 1, pr);
+        cc[i] += 2;
+      }
+      if (me + ta < 4 && i < 27) {
+        if (i % 9 <= 7 && cc[i + 1] && ((i % 9 >= 1 && R.seq(i - 1)) || (i % 9 <= 6 && R.seq(i)))) { cc[i]--; cc[i + 1]--; dfs(i, me, ta + 1, pr); cc[i]++; cc[i + 1]++; }
+        if (i % 9 <= 6 && cc[i + 2] && R.seq(i)) { cc[i]--; cc[i + 2]--; dfs(i, me, ta + 1, pr); cc[i]++; cc[i + 2]++; }
+      }
+      cc[i]--; dfs(i + 1, me, ta, pr); cc[i]++;
+    }
+    dfs(0, m, 0, 0);
+    return best;
+  }
+  function pongShanten(c, m) { var need = 4 - m, t = 0, p = 0; for (var i = 0; i < 34; i++) { if (c[i] >= 3) t++; else if (c[i] === 2) p++; } t = Math.min(t, need); return 2 * need - 2 * t - Math.min(p, need - t + 1); }
+  function pairsShanten(c) { var p = 0, k = 0; for (var i = 0; i < 34; i++) { if (c[i]) k++; if (c[i] >= 2) p++; } return 6 - Math.min(7, p) + Math.max(0, 7 - k); }
+  // 一定要有某幾組順子的牌型（三色三同順、花龍、清龍、三色三步高）：缺幾張＋剩下的牌湊另外幾組的向聽
+  function seqPattern(req, ms) {
+    var left = req.slice(), free = 0;
+    ms.forEach(function (x) { var k = x.type === 'chi' ? left.indexOf(x.tile) : -1; if (k >= 0) left.splice(k, 1); else free++; });
+    if (free > 4 - req.length) return null;
+    return function (c, m) {
+      var cc = c.slice(), miss = 0;
+      left.forEach(function (t0) { for (var k = 0; k < 3; k++) { if (cc[t0 + k] > 0) cc[t0 + k]--; else miss++; } });
+      return miss + MJ.shanten(cc, req.length + free); // 剩下的牌只要湊「4 − 指定的組數 − 其他副露」組＋一對將
+    };
+  }
+  function isOpenMeld(x) { return x.type !== 'akong'; }
+  function dirDefs(st) {
+    var ms = st.melds[0] || [], open = ms.some(isOpenMeld), mt = [], mz = open ? 0 : 3; ms.forEach(function (x) { mt = mt.concat(meldTiles(x)); });
+    var simple = function (t) { return t < 27 && MJ.numOf(t) >= 2 && MJ.numOf(t) <= 8; }, yao = function (t) { return t >= 27 || MJ.numOf(t) === 1 || MJ.numOf(t) === 9; };
+    var bonus = 0; ms.forEach(function (x) { if (x.type === 'chi' || x.tile == null || x.tile < 27) return; if (x.tile >= 31) bonus += 1; if (x.tile === 27 + st.seatWind) bonus += 3; if (x.tile === 27 + st.roundWind) bonus += 3; });
+    var all = function () { return true; }, defs = [];
+    var add = function (d) { if (d.ok === false || !d.sh) return; d.keep = d.keep || all; if (d.name !== '七對') d.fan += bonus; defs.push(d); };
+    if (!open) add({ name: '門清', fan: 4, rate: 1, sh: MJ.shanten });
+    var dy = { trip: simple, seq: function (t) { return simple(t) && simple(t + 2); }, pair: simple };
+    add({ name: '斷么', fan: 3 + mz, ok: mt.every(simple), keep: simple, rate: 0.9, sh: function (c, m) { return blockShanten(c, m, dy); } });
+    var qd = { trip: yao, seq: function (t) { return t < 27 && (MJ.numOf(t) === 1 || MJ.numOf(t) === 7); }, pair: yao };
+    add({ name: '全帶么', fan: 3 + mz, rate: 0.45, ok: ms.every(function (x) { return meldTiles(x).some(yao); }), sh: function (c, m) { return blockShanten(c, m, qd); } });
+    for (var su = 0; su < 3; su++) (function (su) {
+      var inSu = function (t) { return t < 27 && MJ.suitOf(t) === su; };
+      add({ name: '混一色' + SUITN[su], fan: 5 + mz, rate: 0.75, ok: mt.every(function (t) { return inSu(t) || t >= 27; }), keep: function (t) { return inSu(t) || t >= 27; }, sh: MJ.shanten });
+      add({ name: '清一色' + SUITN[su], fan: 10 + mz, rate: 0.45, ok: mt.every(inSu), keep: inSu, sh: MJ.shanten });
+      add({ name: '清龍' + SUITN[su], fan: 7 + mz, rate: 0.3, sh: seqPattern([su * 9, su * 9 + 3, su * 9 + 6], ms) });
+    })(su);
+    add({ name: '碰碰和', fan: 5 + mz, rate: 0.35, ok: ms.every(function (x) { return x.type !== 'chi'; }), sh: pongShanten });
+    if (!ms.length) add({ name: '七對', fan: 10, rate: 0.4, sh: function (c) { return pairsShanten(c); } });
+    var PERM = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    for (var n = 0; n < 7; n++) add({ name: '三色三同順', fan: 5 + mz, rate: 0.3, sh: seqPattern([n, 9 + n, 18 + n], ms) });
+    PERM.forEach(function (p) { add({ name: '花龍', fan: 5 + mz, rate: 0.3, sh: seqPattern([p[0] * 9, p[1] * 9 + 3, p[2] * 9 + 6], ms) }); });
+    for (n = 0; n < 5; n++) PERM.forEach(function (p) { add({ name: '三色三步高', fan: 5 + mz, rate: 0.3, sh: seqPattern([p[0] * 9 + n, p[1] * 9 + n + 1, p[2] * 9 + n + 2], ms) }); });
+    return defs;
+  }
+  function dirEval(d, c13, m, unseen) {
+    var c = c13.map(function (n, t) { return d.keep(t) ? n : 0; }), s0 = d.sh(c, m), uke = 0;
+    for (var t = 0; t < 34; t++) {
+      if (!d.keep(t) || !unseen[t] || c[t] >= 4) continue;
+      c[t]++; if (d.sh(c, m) < s0) uke += unseen[t]; c[t]--;
+    }
+    return { s: s0, uke: uke };
+  }
+  // 一副 13 張牌各方向的機率與價值；進攻值＝最好的方向＋第二好的一點點（兩個方向都用得到的牌比較值得留）
+  function dirAttack(st, c13, m, gp, defs, T, extraFan) {
+    var list = [];
+    defs.forEach(function (d) {
+      if (d.pre != null && d.pre > 6) return;
+      var e = dirEval(d, c13, m, gp.unseen);
+      var p = e.s < 0 ? 1 : winProb(e.s, e.uke, e.s === 0 ? e.uke : 5 * gp.N / 123 * d.rate, gp, T, d.rate);
+      var same = list.filter(function (x) { return x.name === d.name; })[0]; // 同名的（例如花龍的六種排法）只留最好的
+      if (same && same.p >= p) return;
+      if (same) list.splice(list.indexOf(same), 1);
+      list.push({ name: d.name, fan: d.fan + (extraFan || 0), s: e.s, uke: e.uke, p: p, ev: p * winValueEst(st, d.fan + (extraFan || 0)) });
+    });
+    list.sort(function (a, b) { return b.ev - a.ev; });
+    var top = list[0] || { name: '—', fan: 0, s: 8, uke: 0, p: 0, ev: 0 };
+    return { list: list, top: top, ev: top.ev + (list[1] ? 0.15 * list[1].ev : 0) };
+  }
+  // 只算有希望的方向：14 張時缺太多（離完成 6 步以上）的先不算，省時間
+  function liveDefs(st, c, m) {
+    var defs = dirDefs(st);
+    defs.forEach(function (d) { var cc = c.map(function (n, t) { return d.keep(t) ? n : 0; }); d.pre = d.sh(cc, m); });
+    var minPre = Math.min.apply(null, defs.map(function (d) { return d.pre; }));
+    return defs.filter(function (d) { return d.pre <= Math.max(5, minPre + 3); });
+  }
+  function directions(st) {
+    var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
+    var m = st.melds[0].length, n = all.length + 3 * m;
+    if (n !== 13 && n !== 14) return null;
+    var c = MJ.toCounts(all), danger = dangerTable(st), gp = gameParams(st, danger), defs = liveDefs(st, c, m), best = {};
+    var consider = function (c13, d) { dirAttack(st, c13, m, gp, defs).list.forEach(function (x) { var b = best[x.name]; if (!b || x.ev > b.ev) { x.discard = d; best[x.name] = x; } }); };
+    if (n === 14) { for (var t = 0; t < 34; t++) if (c[t]) { c[t]--; consider(c, t); c[t]++; } } else consider(c, null);
+    return Object.keys(best).map(function (k) { var x = best[k]; return { name: x.name, fan: x.fan, shanten: x.s, uke: x.uke, discard: x.discard, p: x.p, ev: x.ev }; }).sort(function (a, b) { return b.ev - a.ev; });
+  }
   // 一張候選牌的評估：c13＝打掉後的手牌
   function evalDiscard(st, c13, m, gp, danger, opts) {
     var uk = MJ.ukeire(c13, m, gp.unseen), r = { shanten: uk.shanten, uke: uk.count, ukeTiles: uk.tiles };
     r.wait = uk.shanten === 0 ? uk.count : uk.shanten === 1 && opts.wait !== false ? waitAfter(c13, m, gp.unseen.slice(), uk.tiles) : 5 * gp.N / 123;
-    r.pFast = winProb(r.shanten, r.uke, r.wait, gp, opts.T);
-    r.f = 1; r.avgFan = 0;
-    if (opts.open && opts.sims) { // 吃碰過：要另外湊夠 3 番 → 模擬看「胡得出來的牌型裡，有幾成夠 3 番」
-      var sim = simulate(st, c13, gp.unseen, { sims: opts.sims, tp: opts.tp, drawFirst: opts.drawFirst });
-      r.f = (sim.wins + 0.5) / (sim.completes + 1); r.avgFan = sim.avgFan; r.simWin = sim.pWin; r.nComp = sim.completes;
-    }
-    r.V = winValueEst(st, r.avgFan || (opts.open ? 3 : 5) + (opts.extraFan || 0));
-    r.pWin = r.pFast * r.f; r.ev = r.pWin * r.V;
-    r.se = r.nComp != null ? r.pFast * r.V * Math.sqrt(r.f * (1 - r.f) / Math.max(1, r.nComp)) : 0; // 只有「夠不夠 3 番」是模擬來的，有誤差
+    var a = dirAttack(st, c13, m, gp, opts.defs || liveDefs(st, c13, m), opts.T, opts.extraFan);
+    r.dir = a.top.name; r.dirFan = a.top.fan; r.dirList = a.list.slice(0, 3).map(function (x) { return { name: x.name, p: x.p, fan: x.fan }; });
+    r.pFast = a.top.p; r.f = 1; r.avgFan = a.top.fan;
+    r.V = winValueEst(st, a.top.fan); r.pWin = a.top.p; r.ev = a.ev; r.se = 0;
     return r;
   }
   function advise(st, opts) {
@@ -301,15 +402,15 @@ var AI = (function () {
     for (var t = 0; t < 34; t++) if (c14[t]) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
     var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
     if (opts.only) list = list.filter(function (x) { return opts.only.indexOf(x.tile) >= 0; });
+    var defs = liveDefs(st, c14, m);
     var rows = list.map(function (x) {
       var c13 = c14.slice(); c13[x.tile]--;
       var near = x.s <= minS + 1;
-      var r = evalDiscard(st, c13, m, gp, danger, { open: open, sims: near ? (x.s === minS ? sims : Math.round(sims / 2)) : 0, tp: tp, wait: near });
-      r.tile = x.tile; r.skipped = !near;
+      var r = evalDiscard(st, c13, m, gp, danger, { open: open, tp: tp, wait: near, defs: defs });
+      r.tile = x.tile; r.skipped = false;
       var d = danger.perTile[x.tile];
       r.pDeal = d.p; r.riskRaw = d.risk; r.risk = d.risk * gp.df; r.df = gp.df;
       r.keep = keepValue(c14, x.tile, st);
-      r.ev *= Math.pow(SPEED, x.s - minS);
       r.score = r.ev - rw * r.risk - 0.002 * r.keep;
       return r;
     });
@@ -324,7 +425,7 @@ var AI = (function () {
     var band = Math.max(0.02, 0.04 * Math.abs(top.ev)) + 1.5 * Math.sqrt(2) * (top.se || 0);
     rows.forEach(function (r) { r.close = r !== top && top.score - r.score <= band; });
     var fast = rows.slice().sort(function (a, b) { return a.shanten - b.shanten || b.pFast - a.pFast; })[0];
-    top.why = top.tile === fast.tile ? 'fast' : (top.risk < fast.risk - 0.05 ? 'safe' : (top.f > fast.f + 0.05 ? 'fan' : 'fast'));
+    top.why = top.tile === fast.tile ? 'fast' : (top.risk < fast.risk - 0.05 ? 'safe' : 'dir');
     return rows;
   }
   // 先算出要算哪些牌、大概多重，讓多個背景執行緒平均分工
@@ -411,13 +512,13 @@ var AI = (function () {
       var e = plan.tiles.filter(function (x) { return x.tile === u.t; })[0], r;
       if (u.kind === 'pass') {
         var sp = minusTile(st, u.t), dp = dangerTable(sp), gp = gameParams(sp, dp), tp = [0, dp.opp[1].tenpai, dp.opp[2].tenpai, dp.opp[3].tenpai];
-        r = evalDiscard(sp, MJ.toCounts(st.hand), m, gp, dp, { open: plan.open, sims: plan.open ? sims : 0, tp: tp });
+        r = evalDiscard(sp, MJ.toCounts(st.hand), m, gp, dp, { open: plan.open, tp: tp });
       } else {
         var o = e.opts[u.oi], s2 = afterClaim(st, o), d2 = dangerTable(s2), g2 = gameParams(s2, d2), tp2 = [0, d2.opp[1].tenpai, d2.opp[2].tenpai, d2.opp[3].tenpai], c2 = MJ.toCounts(s2.hand);
-        if (u.kind === 'kong') r = evalDiscard(s2, c2, m + 1, g2, d2, { open: true, sims: sims, tp: tp2, drawFirst: true, T: g2.T + 1, extraFan: 1 });
-        else { c2[u.d]--; r = evalDiscard(s2, c2, m + 1, g2, d2, { open: true, sims: sims, tp: tp2 }); }
+        if (u.kind === 'kong') r = evalDiscard(s2, c2, m + 1, g2, d2, { open: true, tp: tp2, T: g2.T + 1, extraFan: 1 });
+        else { c2[u.d]--; r = evalDiscard(s2, c2, m + 1, g2, d2, { open: true, tp: tp2 }); }
       }
-      out.push({ key: u.key, ev: r.ev, pWin: r.pWin, pFast: r.pFast, f: r.f, avgFan: r.avgFan, shanten: r.shanten, uke: r.uke, se: r.se || 0 });
+      out.push({ key: u.key, ev: r.ev, pWin: r.pWin, pFast: r.pFast, f: r.f, avgFan: r.avgFan, shanten: r.shanten, uke: r.uke, se: r.se || 0, dir: r.dir, dirFan: r.dirFan });
     });
     return out;
   }
@@ -467,58 +568,6 @@ var AI = (function () {
       row.action = e.ron && e.ron.ok ? 'ron' : row.up.action;
       return row;
     });
-  }
-  // ---------- 方向：照每種牌型各自算「還差幾步、進張幾張、牌摸完前做得出來的機率、值幾番」 ----------
-  // 吃碰過的牌要符合那個方向（例如做清一色，副露也要同一門）；不屬於那個方向的手牌當成之後要換掉的牌
-  function pongShanten(c, m) { var need = 4 - m, t = 0, p = 0; for (var i = 0; i < 34; i++) { if (c[i] >= 3) t++; else if (c[i] === 2) p++; } t = Math.min(t, need); return 2 * need - 2 * t - Math.min(p, need - t + 1); }
-  function pairsShanten(c) { var p = 0, k = 0; for (var i = 0; i < 34; i++) { if (c[i]) k++; if (c[i] >= 2) p++; } return 6 - Math.min(7, p) + Math.max(0, 7 - k); }
-  var SUITN = ['萬', '筒', '索'];
-  function dirDefs(st) {
-    var ms = st.melds[0] || [], open = isOpen(ms), mt = []; ms.forEach(function (x) { mt = mt.concat(meldTiles(x)); });
-    var simple = function (t) { return t < 27 && MJ.numOf(t) >= 2 && MJ.numOf(t) <= 8; };
-    // 已經碰出來的字牌刻子本身就有番（箭刻 1、門風刻／圈風刻 3），每個方向都加上
-    var bonus = 0; ms.forEach(function (x) { if (x.type === 'chi' || x.tile == null || x.tile < 27) return; if (x.tile >= 31) bonus += 1; if (x.tile === 27 + st.seatWind) bonus += 3; if (x.tile === 27 + st.roundWind) bonus += 3; });
-    var defs = [];
-    if (!open) defs.push({ name: '門清', fan: 3, keep: function () { return true; }, sh: MJ.shanten });
-    defs.push({ name: '斷么', fan: 3 + (open ? 0 : 3), ok: mt.every(simple), keep: simple, sh: MJ.shanten });
-    for (var su = 0; su < 3; su++) (function (su) {
-      var inSu = function (t) { return t < 27 && MJ.suitOf(t) === su; };
-      defs.push({ name: '混一色' + SUITN[su], fan: 5 + (open ? 0 : 3), ok: mt.every(function (t) { return inSu(t) || t >= 27; }), keep: function (t) { return inSu(t) || t >= 27; }, sh: MJ.shanten });
-      defs.push({ name: '清一色' + SUITN[su], fan: 10 + (open ? 0 : 3), ok: mt.every(inSu), keep: inSu, sh: MJ.shanten });
-    })(su);
-    defs.push({ name: '碰碰和', fan: 5 + (open ? 0 : 3), ok: ms.every(function (x) { return x.type !== 'chi'; }), keep: function () { return true; }, sh: pongShanten });
-    if (!ms.length) defs.push({ name: '七對', fan: 10, keep: function () { return true; }, sh: function (c) { return pairsShanten(c); } });
-    defs.forEach(function (d) { if (d.name !== '七對') d.fan += bonus; });
-    return defs.filter(function (d) { return d.ok !== false; });
-  }
-  function dirEval(d, c13, m, unseen) {
-    var c = c13.map(function (n, t) { return d.keep(t) ? n : 0; }), s0 = d.sh(c, m), uke = 0;
-    for (var t = 0; t < 34; t++) {
-      if (!d.keep(t) || !unseen[t] || c[t] >= 4) continue;
-      c[t]++; if (d.sh(c, m) < s0) uke += unseen[t]; c[t]--;
-    }
-    return { s: s0, uke: uke };
-  }
-  function directions(st) {
-    var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
-    var m = st.melds[0].length, n = all.length + 3 * m;
-    if (n !== 13 && n !== 14) return null;
-    var c = MJ.toCounts(all), danger = dangerTable(st), gp = gameParams(st, danger), out = [];
-    dirDefs(st).forEach(function (d) {
-      var best = null;
-      if (n === 14) {
-        for (var t = 0; t < 34; t++) {
-          if (!c[t]) continue; c[t]--;
-          var e = dirEval(d, c, m, gp.unseen); e.discard = t;
-          if (!best || e.s < best.s || (e.s === best.s && e.uke > best.uke) || (e.s === best.s && e.uke === best.uke && !d.keep(t) && d.keep(best.discard))) best = e;
-          c[t]++;
-        }
-      } else best = dirEval(d, c, m, gp.unseen);
-      var p = best.s < 0 ? 1 : winProb(best.s, best.uke, best.s === 0 ? best.uke : 5 * gp.N / 123, gp);
-      out.push({ name: d.name, fan: d.fan, shanten: best.s, uke: best.uke, discard: best.discard, p: p, ev: p * winValueEst(st, d.fan) });
-    });
-    out.sort(function (a, b) { return b.ev - a.ev; });
-    return out;
   }
   return { advise: advise, directions: directions, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
     claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, afterClaim: afterClaim, winProb: winProb, gameParams: gameParams };

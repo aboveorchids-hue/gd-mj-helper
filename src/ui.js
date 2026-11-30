@@ -271,7 +271,7 @@
     var buckets = ws.map(function () { return { load: 0, tiles: [] }; });
     cands.forEach(function (c) { buckets.sort(function (a, b) { return a.load - b.load; }); buckets[0].tiles.push(c.tile); buckets[0].load += c.cost; });
     var jobs = buckets.filter(function (b) { return b.tiles.length; });
-    $('#advice').innerHTML = '<p class="muted">計算中…（' + jobs.length + ' 個核心，每張牌模擬 ' + S.sims + ' 次）</p>';
+    $('#advice').innerHTML = '<p class="muted">計算中…（' + jobs.length + ' 個核心）</p>';
     var done = 0, merged = null; busy = true; jobKind = 'discard';
     jobs.forEach(function (b, i) {
       var w = ws[i];
@@ -360,7 +360,7 @@
       h += '<tr><td>' + tileHTML(r.tile, 'smt') + '</td><td>' + (ron || cell(r.up)) + '</td><td>' + (ron || cell(r.other)) + '</td><td>' + (r.pass ? r.pass.score.toFixed(2) : '—') + '</td><td>' +
         (r.up.best ? ACT[r.up.best.kind] + ' ' + r.up.best.score.toFixed(2) + '（胡率 ' + pct(r.up.best.pWin || 0) + '）' : '—') + '</td></tr>';
     });
-    $('#advice').innerHTML = h + '</table><p class="muted">分數＝進攻值 − 防守權重 × 風險；不叫的話下一巡也要打一張，用「打了不會變慢的牌裡最安全那張」估風險。≈ 表示差距在模擬誤差內。</p>';
+    $('#advice').innerHTML = h + '</table><p class="muted">分數＝進攻值 − 防守權重 × 風險；不叫的話下一巡也要打一張，用「打了不會變慢的牌裡最安全那張」估風險。≈ 表示兩邊差不多。</p>';
   }
 
   function pct(x) { return (x * 100).toFixed(x < 0.1 ? 1 : 0) + '%'; }
@@ -381,8 +381,9 @@
       var s = 1; for (var q = 2; q <= 3; q++) if (r.danger.opp[q].tenpai > r.danger.opp[s].tenpai) s = q;
       return '防守：' + SEATS[s] + '可能聽牌了（約 ' + pct(r.danger.opp[s].tenpai) + '），先打安全一點的・' + sh;
     }
-    if (top.why === 'fan') return '湊番：吃碰過要另外湊夠 3 番・' + sh;
-    return '最快：' + sh;
+    var dir = top.dir && top.dir !== '—' ? top.dir + '（約 ' + top.dirFan + ' 番）' : '';
+    if (top.why === 'dir') return '做' + dir + '：照這個方向打，值得慢一點・' + sh;
+    return '最快：' + sh + (dir ? '・方向 ' + dir : '');
   }
   function showAdvice(r, cores, ms) {
     if (r.error) { $('#advice').innerHTML = '<p class="warn">' + r.error + '</p>'; ADV.mode = 'none'; ADV.msg = r.error; renderSimpleAdvice(); return; }
@@ -394,16 +395,16 @@
     stickTop(r);
     var top = r.rows[0];
     h += '<div class="big">建議打：' + tileHTML(top.tile, 'hl') + '<span class="sub">' + whyText(r) + '</span></div>';
-    h += '<table class="adv"><tr><th>打</th><th>打完向聽</th><th>進張</th><th>聽牌後等幾張</th><th>胡牌機率（估）</th>' + (r.open ? '<th>夠 3 番的比例</th>' : '') + '<th>進攻值</th><th>放槍率</th><th>風險</th><th>分數</th></tr>';
+    h += '<table class="adv"><tr><th>打</th><th>打完向聽</th><th>進張</th><th>聽牌後等幾張</th><th>胡牌機率（估）</th><th>方向</th><th>進攻值</th><th>放槍率</th><th>風險</th><th>分數</th></tr>';
     r.rows.forEach(function (x, i) {
-      h += '<tr class="' + (i === 0 ? 'best' : '') + '"><td>' + tileHTML(x.tile, 'smt') + '</td><td>' + x.shanten + '</td><td title="' + x.ukeTiles.map(MJ.tname).join(' ') + '">' + x.uke + '</td><td>' + (x.shanten <= 1 ? x.wait.toFixed(1) : '—') + '</td><td>' + pct(x.pWin) + '</td>' + (r.open ? '<td>' + (x.skipped ? '—' : pct(x.f)) + '</td>' : '') + '<td>' + x.ev.toFixed(2) + '</td><td class="' + (x.pDeal > 0.08 ? 'warn' : '') + '">' + pct(x.pDeal) + '</td><td>' + x.risk.toFixed(2) + '</td><td><b>' + x.score.toFixed(2) + '</b>' + (x.close ? ' <span class="mini">≈</span>' : '') + '</td></tr>';
+      h += '<tr class="' + (i === 0 ? 'best' : '') + '"><td>' + tileHTML(x.tile, 'smt') + '</td><td>' + x.shanten + '</td><td title="' + x.ukeTiles.map(MJ.tname).join(' ') + '">' + x.uke + '</td><td>' + (x.shanten <= 1 ? x.wait.toFixed(1) : '—') + '</td><td>' + pct(x.pWin) + '</td><td>' + (x.dir || '—') + (x.dirFan ? ' ' + x.dirFan + '番' : '') + '</td><td>' + x.ev.toFixed(2) + '</td><td class="' + (x.pDeal > 0.08 ? 'warn' : '') + '">' + pct(x.pDeal) + '</td><td>' + x.risk.toFixed(2) + '</td><td><b>' + x.score.toFixed(2) + '</b>' + (x.close ? ' <span class="mini">≈</span>' : '') + '</td></tr>';
     });
     h += '</table><div class="opp">';
     for (var s = 1; s <= 3; s++) {
       var o = r.danger.opp[s];
       h += '<span>' + SEATS[s] + '：聽牌機率 ' + pct(o.tenpai) + '・估 ' + o.fan + ' 番' + (o.tendency.focus != null ? '・疑似做' + ['萬', '筒', '索'][o.tendency.focus] + '子' : '') + '</span>';
     }
-    h += '</div><p class="muted">打法：最快聽牌優先——先比打完後的向聽數，再比進張和聽牌後等幾張（同一手牌算出來一定一樣）。有人可能聽牌時（聽牌機率超過 25%）才開始扣放槍風險，越可能聽牌扣越多；吃碰過的牌要另外湊夠 3 番，所以會模擬「胡得出來的牌型裡有幾成夠 3 番」。分數＝進攻值 − ' + S.riskWeight.toFixed(1) + ' × 風險。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多。</p>';
+    h += '</div><p class="muted">打法：照方向算——門清、斷么、全帶么、混一色、清一色、清龍、碰碰和、七對、三色、花龍各算「還差幾步、進張、牌摸完前做得出來的機率、值幾番」，取最划算的方向（兩個方向都用得到的牌加一點分），同一手牌算出來一定一樣。吃碰過的只算跟副露合得來、夠 3 番的方向。有人可能聽牌時（聽牌機率超過 25%）才開始扣放槍風險，越可能聽牌扣越多。分數＝進攻值 − ' + S.riskWeight.toFixed(1) + ' × 風險。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多。</p>';
     $('#advice').innerHTML = h;
     ADV.mode = 'discard'; ADV.r = r; renderSimpleAdvice();
   }
