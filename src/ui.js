@@ -381,9 +381,10 @@
       var s = 1; for (var q = 2; q <= 3; q++) if (r.danger.opp[q].tenpai > r.danger.opp[s].tenpai) s = q;
       return '防守：' + SEATS[s] + '可能聽牌了（約 ' + pct(r.danger.opp[s].tenpai) + '），先打安全一點的・' + sh;
     }
-    var dir = top.dir && top.dir !== '—' ? top.dir + '（約 ' + top.dirFan + ' 番）' : '';
-    if (top.why === 'dir') return '做' + dir + '：照這個方向打，值得慢一點・' + sh;
-    return '最快：' + sh + (dir ? '・方向 ' + dir : '');
+    var exact = top.dir === '聽牌' || top.dir === '一向聽';
+    var dir = !top.dir || top.dir === '—' ? '' : exact ? '照實際番數算，胡了約 ' + top.dirFan + ' 番' : top.dir + '（約 ' + top.dirFan + ' 番）';
+    if (top.why === 'dir') return (exact ? '番數比較高：' + dir + '，值得慢一點' : '做' + dir + '：照這個方向打，值得慢一點') + '・' + sh;
+    return '最快：' + sh + (dir ? '・' + (exact ? dir : '方向 ' + dir) : '');
   }
   function showAdvice(r, cores, ms) {
     if (r.error) { $('#advice').innerHTML = '<p class="warn">' + r.error + '</p>'; ADV.mode = 'none'; ADV.msg = r.error; renderSimpleAdvice(); return; }
@@ -404,7 +405,7 @@
       var o = r.danger.opp[s];
       h += '<span>' + SEATS[s] + '：聽牌機率 ' + pct(o.tenpai) + '・估 ' + o.fan + ' 番' + (o.tendency.focus != null ? '・疑似做' + ['萬', '筒', '索'][o.tendency.focus] + '子' : '') + '</span>';
     }
-    h += '</div><p class="muted">打法：照方向算——門清、斷么、全帶么、混一色、清一色、清龍、碰碰和、七對、三色、花龍各算「還差幾步、進張、牌摸完前做得出來的機率、值幾番」，取最划算的方向（兩個方向都用得到的牌加一點分），同一手牌算出來一定一樣。吃碰過的只算跟副露合得來、夠 3 番的方向。有人可能聽牌時（聽牌機率超過 25%）才開始扣放槍風險，越可能聽牌扣越多。分數＝進攻值 − ' + S.riskWeight.toFixed(1) + ' × 風險。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多。</p>';
+    h += '</div><p class="muted">打法分兩段：離聽牌還遠時照方向估——每種靠打牌能做的牌型（平和、斷么、混一色、清一色、碰碰和、七對、三色、花龍、清龍、字牌刻子、么九、全大中小…約 40 種）各算「還差幾步、進張、牌摸完前做得出來的機率、值幾番」，取最划算的方向；一向聽、聽牌時直接算「會胡哪幾張、胡了實際幾番」（邊張、單釣、和絕張、自摸這些都算進去，不夠 3 番的不算）。同一手牌算出來一定一樣。有人可能聽牌時（聽牌機率超過 25%）才開始扣放槍風險，越可能聽牌扣越多。分數＝進攻值 − ' + S.riskWeight.toFixed(1) + ' × 風險。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多。</p>';
     $('#advice').innerHTML = h;
     ADV.mode = 'discard'; ADV.r = r; renderSimpleAdvice();
   }

@@ -297,41 +297,130 @@ var AI = (function () {
   }
   function pongShanten(c, m) { var need = 4 - m, t = 0, p = 0; for (var i = 0; i < 34; i++) { if (c[i] >= 3) t++; else if (c[i] === 2) p++; } t = Math.min(t, need); return 2 * need - 2 * t - Math.min(p, need - t + 1); }
   function pairsShanten(c) { var p = 0, k = 0; for (var i = 0; i < 34; i++) { if (c[i]) k++; if (c[i] >= 2) p++; } return 6 - Math.min(7, p) + Math.max(0, 7 - k); }
-  // 一定要有某幾組順子的牌型（三色三同順、花龍、清龍、三色三步高）：缺幾張＋剩下的牌湊另外幾組的向聽
-  function seqPattern(req, ms) {
-    var left = req.slice(), free = 0;
-    ms.forEach(function (x) { var k = x.type === 'chi' ? left.indexOf(x.tile) : -1; if (k >= 0) left.splice(k, 1); else free++; });
-    if (free > 4 - req.length) return null;
-    return function (c, m) {
-      var cc = c.slice(), miss = 0;
-      left.forEach(function (t0) { for (var k = 0; k < 3; k++) { if (cc[t0 + k] > 0) cc[t0 + k]--; else miss++; } });
-      return miss + MJ.shanten(cc, req.length + free); // 剩下的牌只要湊「4 − 指定的組數 − 其他副露」組＋一對將
+  function isOpenMeld(x) { return x.type !== 'akong'; }
+  var ANYNP = { trip: function () { return true; }, seq: function () { return true; }, pair: function () { return false; } };
+  // 一定要有某幾組（順子 seqs、刻子 trips）、某一對將（pair）的牌型：缺幾張＋剩下的牌湊另外幾組的向聽
+  function reqPattern(spec, ms) {
+    var seqs = (spec.seqs || []).slice(), trips = (spec.trips || []).slice(), free = 0;
+    ms.forEach(function (x) {
+      var k = x.type === 'chi' ? seqs.indexOf(x.tile) : x.tile != null ? trips.indexOf(x.tile) : -1;
+      if (k >= 0) { if (x.type === 'chi') seqs.splice(k, 1); else trips.splice(k, 1); } else free++;
+    });
+    var nReq = (spec.seqs || []).length + (spec.trips || []).length;
+    if (free > 4 - nReq) return null;
+    var rest = 4 - nReq - free; // 剩下的牌還要湊幾組
+    return function (c) {
+      var cc = c.slice(), miss = 0, k, tk;
+      seqs.forEach(function (t0) { for (k = 0; k < 3; k++) { if (cc[t0 + k] > 0) cc[t0 + k]--; else miss++; } });
+      trips.forEach(function (t) { tk = Math.min(3, cc[t]); cc[t] -= tk; miss += 3 - tk; });
+      if (spec.pair != null) { tk = Math.min(2, cc[spec.pair]); cc[spec.pair] -= tk; miss += 2 - tk; return miss + (rest ? blockShanten(cc, 4 - rest, ANYNP) - 1 : -1); }
+      return miss + MJ.shanten(cc, 4 - rest);
     };
   }
-  function isOpenMeld(x) { return x.type !== 'akong'; }
+  function seqPattern(req, ms) { return reqPattern({ seqs: req }, ms); }
+  // 十三不靠：三門各取 147／258／369 其中一組（不能重複），加上字牌，湊 14 張不同的牌
+  function knitShanten(c) {
+    var best = 13, P = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    P.forEach(function (p) { var n = 0; for (var su = 0; su < 3; su++) for (var k = 0; k < 3; k++) if (c[su * 9 + p[su] + k * 3]) n++; for (var z = 27; z < 34; z++) if (c[z]) n++; best = Math.min(best, 13 - Math.min(14, n)); });
+    return best;
+  }
+  function orphanShanten(c) { var k = 0, pr = 0; [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33].forEach(function (t) { if (c[t]) k++; if (c[t] >= 2) pr = 1; }); return 13 - k - pr; }
   function dirDefs(st) {
     var ms = st.melds[0] || [], open = ms.some(isOpenMeld), mt = [], mz = open ? 0 : 3; ms.forEach(function (x) { mt = mt.concat(meldTiles(x)); });
-    var simple = function (t) { return t < 27 && MJ.numOf(t) >= 2 && MJ.numOf(t) <= 8; }, yao = function (t) { return t >= 27 || MJ.numOf(t) === 1 || MJ.numOf(t) === 9; };
+    var num = function (t) { return t < 27 ? MJ.numOf(t) : 0; };
+    var simple = function (t) { return t < 27 && num(t) >= 2 && num(t) <= 8; }, yao = function (t) { return t >= 27 || num(t) === 1 || num(t) === 9; };
     var bonus = 0; ms.forEach(function (x) { if (x.type === 'chi' || x.tile == null || x.tile < 27) return; if (x.tile >= 31) bonus += 1; if (x.tile === 27 + st.seatWind) bonus += 3; if (x.tile === 27 + st.roundWind) bonus += 3; });
-    var all = function () { return true; }, defs = [];
-    var add = function (d) { if (d.ok === false || !d.sh) return; d.keep = d.keep || all; if (d.name !== '七對') d.fan += bonus; defs.push(d); };
-    if (!open) add({ name: '門清', fan: 4, rate: 1, sh: MJ.shanten });
-    var dy = { trip: simple, seq: function (t) { return simple(t) && simple(t + 2); }, pair: simple };
-    add({ name: '斷么', fan: 3 + mz, ok: mt.every(simple), keep: simple, rate: 0.9, sh: function (c, m) { return blockShanten(c, m, dy); } });
-    var qd = { trip: yao, seq: function (t) { return t < 27 && (MJ.numOf(t) === 1 || MJ.numOf(t) === 7); }, pair: yao };
-    add({ name: '全帶么', fan: 3 + mz, rate: 0.45, ok: ms.every(function (x) { return meldTiles(x).some(yao); }), sh: function (c, m) { return blockShanten(c, m, qd); } });
+    var all = function () { return true; }, none = function () { return false; }, defs = [];
+    var noChi = ms.every(function (x) { return x.type !== 'chi'; }), closedOnly = !ms.length;
+    // add：fan＝完成時大約幾番（門清的話另加門前清 3 番）；rate＝之後幾步有效牌比一般手牌少多少
+    var add = function (d) {
+      if (d.ok === false || !d.sh) return;
+      d.keep = d.keep || all;
+      if (d.keep !== all && !mt.every(d.keep)) return; // 副露裡有不屬於這個方向的牌
+      if (!d.noMenzen) d.fan += mz;
+      if (!d.noBonus) d.fan += bonus;
+      defs.push(d);
+    };
+    // 只准某些牌、某些刻子／順子／將的牌型
+    var blk = function (keep, trip, seq, pair) { var R = { trip: trip, seq: seq, pair: pair }; return function (c, m) { return blockShanten(c, m, R); }; };
+    var seqIn = function (keep) { return function (t) { return t < 27 && num(t) <= 7 && keep(t) && keep(t + 1) && keep(t + 2); }; };
+    var std = function (keep) { return blk(keep, keep, seqIn(keep), keep); };
+    var pons = function (keep) { return blk(keep, keep, none, keep); };
+    if (!open) add({ name: '門清', fan: 4, rate: 1, sh: MJ.shanten, noMenzen: true });
+    add({ name: '平和', fan: 3, rate: 0.85, ok: noChi ? ms.length === 0 : ms.every(function (x) { return x.type === 'chi'; }), sh: blk(all, none, function (t) { return t < 27; }, function (t) { return t < 27; }) });
+    add({ name: '斷么', fan: 3, rate: 0.9, keep: simple, sh: std(simple) });
+    add({ name: '斷么平和', fan: 6, rate: 0.75, keep: simple, ok: ms.every(function (x) { return x.type === 'chi'; }), sh: blk(simple, none, seqIn(simple), simple) });
+    add({ name: '全帶么', fan: 3, rate: 0.45, ok: ms.every(function (x) { return meldTiles(x).some(yao); }), sh: blk(all, yao, function (t) { return t < 27 && (num(t) === 1 || num(t) === 7); }, yao) });
+    var suitKeep = [0, 1, 2].map(function (su) { return function (t) { return t < 27 && MJ.suitOf(t) === su; }; });
     for (var su = 0; su < 3; su++) (function (su) {
-      var inSu = function (t) { return t < 27 && MJ.suitOf(t) === su; };
-      add({ name: '混一色' + SUITN[su], fan: 5 + mz, rate: 0.75, ok: mt.every(function (t) { return inSu(t) || t >= 27; }), keep: function (t) { return inSu(t) || t >= 27; }, sh: MJ.shanten });
-      add({ name: '清一色' + SUITN[su], fan: 10 + mz, rate: 0.45, ok: mt.every(inSu), keep: inSu, sh: MJ.shanten });
-      add({ name: '清龍' + SUITN[su], fan: 7 + mz, rate: 0.3, sh: seqPattern([su * 9, su * 9 + 3, su * 9 + 6], ms) });
+      var inSu = suitKeep[su], half = function (t) { return inSu(t) || t >= 27; };
+      add({ name: '混一色' + SUITN[su], fan: 5, rate: 0.75, keep: half, sh: MJ.shanten });
+      add({ name: '清一色' + SUITN[su], fan: 10, rate: 0.45, keep: inSu, sh: MJ.shanten });
+      add({ name: '清龍' + SUITN[su], fan: 7, rate: 0.3, sh: seqPattern([su * 9, su * 9 + 3, su * 9 + 6], ms) });
+      add({ name: '混一色碰碰和' + SUITN[su], fan: 10, rate: 0.3, keep: half, ok: noChi, sh: pons(half) });
+      add({ name: '清一色清龍' + SUITN[su], fan: 17, rate: 0.25, keep: inSu, sh: seqPattern([su * 9, su * 9 + 3, su * 9 + 6], ms) });
+      if (closedOnly) {
+        add({ name: '混一色七對' + SUITN[su], fan: 15, rate: 0.35, keep: half, sh: function (c) { return pairsShanten(c); }, noMenzen: true });
+        add({ name: '清一色七對' + SUITN[su], fan: 20, rate: 0.3, keep: inSu, sh: function (c) { return pairsShanten(c); }, noMenzen: true });
+      }
+      for (var a = 0; a < 7; a++) {
+        var t0 = su * 9 + a;
+        add({ name: '一色三同順', fan: 10, rate: 0.2, sh: seqPattern([t0, t0, t0], ms) });
+        add({ name: '一色三節高', fan: 10, rate: 0.2, ok: noChi, sh: reqPattern({ trips: [t0, t0 + 1, t0 + 2] }, ms) });
+        if (a <= 4) add({ name: '一色三步高', fan: 7, rate: 0.25, sh: seqPattern([t0, t0 + 1, t0 + 2], ms) });
+        if (a <= 2) add({ name: '一色三步高', fan: 7, rate: 0.25, sh: seqPattern([t0, t0 + 2, t0 + 4], ms) });
+      }
+      add({ name: '一色雙龍會' + SUITN[su], fan: 20, rate: 0.15, sh: reqPattern({ seqs: [su * 9, su * 9, su * 9 + 6, su * 9 + 6], pair: su * 9 + 4 }, ms), noMenzen: false });
     })(su);
-    add({ name: '碰碰和', fan: 5 + mz, rate: 0.35, ok: ms.every(function (x) { return x.type !== 'chi'; }), sh: pongShanten });
-    if (!ms.length) add({ name: '七對', fan: 10, rate: 0.4, sh: function (c) { return pairsShanten(c); } });
+    add({ name: '碰碰和', fan: 5, rate: 0.35, ok: noChi, sh: pongShanten });
+    if (closedOnly) {
+      add({ name: '七對', fan: 10, rate: 0.4, sh: function (c) { return pairsShanten(c); }, noMenzen: true, noBonus: true });
+      add({ name: '四暗刻', fan: 20, rate: 0.3, sh: pongShanten, noMenzen: true });
+      add({ name: '十三么', fan: 40, rate: 0.3, keep: yao, sh: function (c) { return orphanShanten(c); }, noMenzen: true });
+      add({ name: '十三不靠', fan: 7, rate: 0.35, sh: function (c) { return knitShanten(c); } });
+    }
+    var hon = function (t) { return t >= 27; }, term = function (t) { return t < 27 && (num(t) === 1 || num(t) === 9); };
+    add({ name: '混么九', fan: 10, rate: 0.3, keep: yao, ok: noChi, sh: pons(yao) });
+    add({ name: '清么九', fan: 20, rate: 0.25, keep: term, ok: noChi, sh: pons(term) });
+    add({ name: '字一色', fan: 20, rate: 0.25, keep: hon, ok: noChi, sh: pons(hon) });
+    var even = function (t) { return t < 27 && num(t) % 2 === 0; };
+    add({ name: '全雙刻', fan: 10, rate: 0.25, keep: even, ok: noChi, sh: pons(even) });
+    [['全大', 7, 9, 10], ['全中', 4, 6, 10], ['全小', 1, 3, 10], ['大於五', 6, 9, 7], ['小於五', 1, 4, 7]].forEach(function (q) {
+      var k = function (t) { return t < 27 && num(t) >= q[1] && num(t) <= q[2]; };
+      add({ name: q[0], fan: q[3], rate: 0.35, keep: k, sh: std(k) });
+    });
+    var TBD = [9, 10, 11, 12, 13, 16, 17, 19, 21, 22, 23, 25, 26, 33], tbd = function (t) { return TBD.indexOf(t) >= 0; };
+    add({ name: '推不倒', fan: 5, rate: 0.4, keep: tbd, sh: std(tbd) });
+    var GRN = [19, 20, 21, 23, 25, 32], grn = function (t) { return GRN.indexOf(t) >= 0; };
+    add({ name: '綠一色', fan: 40, rate: 0.2, keep: grn, sh: std(grn) });
+    // 字牌刻子的牌型
+    var DR = [31, 32, 33], WD = [27, 28, 29, 30];
+    add({ name: '大三元', fan: 40, rate: 0.2, sh: reqPattern({ trips: DR }, ms), noBonus: true });
+    DR.forEach(function (p) {
+      var two = DR.filter(function (x) { return x !== p; });
+      add({ name: '小三元', fan: 20, rate: 0.25, sh: reqPattern({ trips: two, pair: p }, ms), noBonus: true });
+      add({ name: '雙箭刻', fan: 5, rate: 0.3, sh: reqPattern({ trips: two }, ms), noBonus: true });
+    });
+    add({ name: '大四喜', fan: 40, rate: 0.15, sh: reqPattern({ trips: WD }, ms), noBonus: true });
+    WD.forEach(function (p) {
+      var three = WD.filter(function (x) { return x !== p; });
+      add({ name: '小四喜', fan: 20, rate: 0.2, sh: reqPattern({ trips: three, pair: p }, ms), noBonus: true });
+      add({ name: '三風刻', fan: 7, rate: 0.25, sh: reqPattern({ trips: three }, ms), noBonus: true });
+    });
+    // 三門的牌型
     var PERM = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
-    for (var n = 0; n < 7; n++) add({ name: '三色三同順', fan: 5 + mz, rate: 0.3, sh: seqPattern([n, 9 + n, 18 + n], ms) });
-    PERM.forEach(function (p) { add({ name: '花龍', fan: 5 + mz, rate: 0.3, sh: seqPattern([p[0] * 9, p[1] * 9 + 3, p[2] * 9 + 6], ms) }); });
-    for (n = 0; n < 5; n++) PERM.forEach(function (p) { add({ name: '三色三步高', fan: 5 + mz, rate: 0.3, sh: seqPattern([p[0] * 9 + n, p[1] * 9 + n + 1, p[2] * 9 + n + 2], ms) }); });
+    for (var n = 0; n < 9; n++) {
+      if (n < 7) add({ name: '三色三同順', fan: 5, rate: 0.3, sh: seqPattern([n, 9 + n, 18 + n], ms) });
+      add({ name: '三同刻', fan: 7, rate: 0.25, ok: true, sh: reqPattern({ trips: [n, 9 + n, 18 + n] }, ms) });
+    }
+    PERM.forEach(function (p) {
+      add({ name: '花龍', fan: 5, rate: 0.3, sh: seqPattern([p[0] * 9, p[1] * 9 + 3, p[2] * 9 + 6], ms) });
+      add({ name: '三色雙龍會', fan: 7, rate: 0.2, sh: reqPattern({ seqs: [p[0] * 9, p[0] * 9 + 6, p[1] * 9, p[1] * 9 + 6], pair: p[2] * 9 + 4 }, ms) });
+    });
+    for (n = 0; n < 7; n++) PERM.forEach(function (p) {
+      if (n <= 4) add({ name: '三色三步高', fan: 5, rate: 0.3, sh: seqPattern([p[0] * 9 + n, p[1] * 9 + n + 1, p[2] * 9 + n + 2], ms) });
+      if (n <= 6 && n + 2 <= 8) add({ name: '三色三節高', fan: 5, rate: 0.25, sh: reqPattern({ trips: [p[0] * 9 + n, p[1] * 9 + n + 1, p[2] * 9 + n + 2] }, ms) });
+    });
     return defs;
   }
   function dirEval(d, c13, m, unseen) {
@@ -374,6 +463,57 @@ var AI = (function () {
     if (n === 14) { for (var t = 0; t < 34; t++) if (c[t]) { c[t]--; consider(c, t); c[t]++; } } else consider(c, null);
     return Object.keys(best).map(function (k) { var x = best[k]; return { name: x.name, fan: x.fan, shanten: x.s, uke: x.uke, discard: x.discard, p: x.p, ev: x.ev }; }).sort(function (a, b) { return b.ev - a.ev; });
   }
+  // ---------- 快聽牌時：不用估，直接算「會胡哪幾張、胡了實際幾番、收多少」 ----------
+  // 用真正的算番，所以邊張、坎張、單釣將、和絕張、自摸、各種附帶的番都會算進去；不夠 3 番的胡牌不算
+  var TSUMO_SHARE = 0.35; // 胡牌裡大約多少是自摸
+  function tenpaiValue(st, c13, m, unseen, memo) {
+    var key = c13.join(''), hit = memo && memo.get(key); if (hit) return hit;
+    var W = 0, VW = 0, FW = 0, hand = toList(c13), fl = st.flowers[0] || 0;
+    for (var w = 0; w < 34; w++) {
+      var u = unseen[w]; if (!u || c13[w] >= 4) continue;
+      c13[w]++;
+      if (MJ.shanten(c13, m) === -1) {
+        var h14 = hand.concat([w]), base = { hand: h14, melds: st.melds[0], winTile: w, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: u === 1 };
+        var ron = winValue(st, Object.assign({ selfDraw: false }, base), fl), tsu = winValue(st, Object.assign({ selfDraw: true }, base), fl);
+        var pay = (ron && ron.ok ? (1 - TSUMO_SHARE) * ron.pay : 0) + (tsu && tsu.ok ? TSUMO_SHARE * tsu.pay : 0);
+        if (pay > 0) { W += u; VW += u * pay; FW += u * ((tsu && tsu.ok ? tsu.fan : 0) * TSUMO_SHARE + (ron && ron.ok ? ron.fan : 0) * (1 - TSUMO_SHARE)); }
+      }
+      c13[w]--;
+    }
+    var r = { W: W, V: W ? VW / W : 0, fan: W ? FW / W : 0 };
+    if (memo) memo.set(key, r);
+    return r;
+  }
+  // 聽牌或一向聽的 13 張：回傳 { p 胡牌機率, V 胡了平均收多少, fan 平均番, ev }；兩向聽以上回傳 null
+  function exactNear(st, c13, m, gp, T, memo) {
+    var s = MJ.shanten(c13, m), unseen = gp.unseen;
+    if (s > 1) return null;
+    if (s === 0) {
+      var t0 = tenpaiValue(st, c13, m, unseen, memo);
+      var p0 = t0.W ? winProb(0, t0.W, t0.W, gp, T) : 0;
+      return { s: 0, p: p0, V: t0.V, fan: t0.fan, ev: p0 * t0.V, W: t0.W };
+    }
+    // 一向聽：摸到每一張有效牌、打掉最好的一張變聽牌，聽得好不好、值多少
+    var A = 0, AW = 0, WV = 0, WF = 0;
+    for (var x = 0; x < 34; x++) {
+      var u = unseen[x]; if (!u || c13[x] >= 4) continue;
+      c13[x]++;
+      if (MJ.shanten(c13, m) === 0) {
+        var best = null;
+        for (var d = 0; d < 34; d++) {
+          if (!c13[d] || d === x && c13[d] === 1) continue;
+          c13[d]--;
+          if (MJ.shanten(c13, m) === 0) { var tv = tenpaiValue(st, c13, m, unseen, memo); if (!best || tv.W * tv.V > best.W * best.V) best = tv; }
+          c13[d]++;
+        }
+        if (best && best.W) { A += u; AW += u * best.W; WV += u * best.W * best.V; WF += u * best.W * best.fan; }
+      }
+      c13[x]--;
+    }
+    if (!A) return { s: 1, p: 0, V: 0, fan: 0, ev: 0, W: 0 };
+    var Wbar = AW / A, p1 = winProb(1, A, Wbar, gp, T);
+    return { s: 1, p: p1, V: WV / AW, fan: WF / AW, ev: p1 * WV / AW, W: Wbar };
+  }
   // 一張候選牌的評估：c13＝打掉後的手牌
   function evalDiscard(st, c13, m, gp, danger, opts) {
     var uk = MJ.ukeire(c13, m, gp.unseen), r = { shanten: uk.shanten, uke: uk.count, ukeTiles: uk.tiles };
@@ -382,6 +522,16 @@ var AI = (function () {
     r.dir = a.top.name; r.dirFan = a.top.fan; r.dirList = a.list.slice(0, 3).map(function (x) { return { name: x.name, p: x.p, fan: x.fan }; });
     r.pFast = a.top.p; r.f = 1; r.avgFan = a.top.fan;
     r.V = winValueEst(st, a.top.fan); r.pWin = a.top.p; r.ev = a.ev; r.se = 0;
+    // 快聽牌：用實際算番的結果；比方向估的好就用它（方向還是會留著，可能值得換更大的牌型）
+    var ex = exactNear(st, c13, m, gp, opts.T, opts.memo);
+    if (ex) {
+      r.exact = ex;
+      if (ex.ev >= a.ev || ex.s === 0) {
+        r.dir = ex.s === 0 ? '聽牌' : '一向聽'; r.dirFan = Math.round(ex.fan * 10) / 10;
+        r.pFast = r.pWin = ex.p; r.avgFan = ex.fan; r.V = ex.V;
+        r.ev = Math.max(ex.ev, a.ev * (ex.s === 0 ? 0.5 : 1)); // 已經聽牌了，要換方向得先拆掉，所以方向的分數打對折
+      }
+    }
     return r;
   }
   function advise(st, opts) {
@@ -402,11 +552,11 @@ var AI = (function () {
     for (var t = 0; t < 34; t++) if (c14[t]) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
     var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
     if (opts.only) list = list.filter(function (x) { return opts.only.indexOf(x.tile) >= 0; });
-    var defs = liveDefs(st, c14, m);
+    var defs = liveDefs(st, c14, m), memo = new Map();
     var rows = list.map(function (x) {
       var c13 = c14.slice(); c13[x.tile]--;
       var near = x.s <= minS + 1;
-      var r = evalDiscard(st, c13, m, gp, danger, { open: open, tp: tp, wait: near, defs: defs });
+      var r = evalDiscard(st, c13, m, gp, danger, { open: open, tp: tp, wait: near, defs: defs, memo: memo });
       r.tile = x.tile; r.skipped = false;
       var d = danger.perTile[x.tile];
       r.pDeal = d.p; r.riskRaw = d.risk; r.risk = d.risk * gp.df; r.df = gp.df;
