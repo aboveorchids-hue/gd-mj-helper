@@ -407,7 +407,10 @@ var VISION = (function () {
     var sc = G.ok && !(opt && opt.recal) ? geoScore(G) : 0;
     if (sc < 0.67) {
       var g = calibrate();
-      if (g) { var sg = geoScore(g); if (sg >= 0.67 && sg > sc) { G = g; sc = sg; } }
+      if (g) {
+        var sg = geoScore(g), kg = G; G = g; var sure = readWall() != null || readRound() != null; G = kg;
+        if (sg >= 0.67 && sure && sg > sc) { G = g; sc = sg; } // 新找到的位置：要看得到羅盤的牌數或紅色那格才算
+      }
     }
     out.score = sc;
     if (!G.ok || sc < 0.5) { out.noTable = true; return out; }

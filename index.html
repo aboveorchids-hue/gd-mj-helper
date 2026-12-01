@@ -93,7 +93,7 @@ body:not(.adv) .advOnly{display:none!important}
 </head>
 <body>
 <header class="advOnly">
-  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.01-1956</small></h1>
+  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.01-2014</small></h1>
   <div class="tabs">
     <button data-p="pGame" class="on">牌局＋建議</button>
     <button data-p="pRead">讀牌</button>
@@ -107,7 +107,7 @@ body:not(.adv) .advOnly{display:none!important}
   <div class="row">
     <button class="pri sGo" id="sStart">開始</button>
     <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
-    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.01-1956</span>
+    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.01-2014</span>
     <button class="sm" id="sMore">進階</button>
   </div>
   <div id="sAdvice"><div class="muted">還沒有建議</div></div>
@@ -115,7 +115,7 @@ body:not(.adv) .advOnly{display:none!important}
   <div class="row mini" id="sOpp"></div>
   <div class="mini" id="sInfo"></div>
   <div class="mini" id="sDir"></div>
-  <details id="sDiagBox"><summary class="mini">畫面診斷（讀牌的框有沒有對準）</summary><canvas id="sThumb" width="260" height="347"></canvas><div class="mini" id="sDiag"></div></details>
+  <details id="sDiagBox"><summary class="mini">畫面診斷（讀牌的框有沒有對準）</summary><div class="mini">畫面方向 <select id="rotSel"><option value="auto">自動</option><option value="0">不轉</option><option value="1">順時針轉 90°</option><option value="-1">逆時針轉 90°</option><option value="2">轉 180°</option></select></div><canvas id="sThumb" width="260" height="347"></canvas><div class="mini" id="sDiag"></div></details>
 </section>
 <!-- ===== 牌局 ===== -->
 <section id="pGame" class="page on advOnly">
@@ -1926,7 +1926,10 @@ var VISION = (function () {
     var sc = G.ok && !(opt && opt.recal) ? geoScore(G) : 0;
     if (sc < 0.67) {
       var g = calibrate();
-      if (g) { var sg = geoScore(g); if (sg >= 0.67 && sg > sc) { G = g; sc = sg; } }
+      if (g) {
+        var sg = geoScore(g), kg = G; G = g; var sure = readWall() != null || readRound() != null; G = kg;
+        if (sg >= 0.67 && sure && sg > sc) { G = g; sc = sg; } // 新找到的位置：要看得到羅盤的牌數或紅色那格才算
+      }
     }
     out.score = sc;
     if (!G.ok || sc < 0.5) { out.noTable = true; return out; }
@@ -2445,17 +2448,27 @@ var VISION = (function () {
   function drawVideo(dir) {
     var vw = video.videoWidth, vh = video.videoHeight;
     if (!dir) { if (frame.width !== vw) frame.width = vw; if (frame.height !== vh) frame.height = vh; fctx.drawImage(video, 0, 0); return; }
+    if (dir === 2) { frame.width = vw; frame.height = vh; fctx.save(); fctx.translate(vw, vh); fctx.rotate(Math.PI); fctx.drawImage(video, 0, 0); fctx.restore(); return; }
     frame.width = vh; frame.height = vw;
     fctx.save();
     if (dir === 1) { fctx.translate(vh, 0); fctx.rotate(Math.PI / 2); } else { fctx.translate(0, vw); fctx.rotate(-Math.PI / 2); }
     fctx.drawImage(video, 0, 0); fctx.restore();
   }
   function pixels() { return { w: frame.width, h: frame.height, d: fctx.getImageData(0, 0, frame.width, frame.height).data }; }
-  function chooseRotation() { // 每個方向都找一次牌桌，找得到的就是對的方向
+  // 這個方向讀起來像不像牌桌：找得到牌桌、讀得到牌數、手牌讀得出來
+  function readQuality(r) { if (!r || !r.ok) return 0; var n = r.hand.filter(function (c) { return !c.low; }).length; return r.score + (r.wall != null ? 1 : 0) + (r.turn != null ? 0.5 : 0) + n / 13; }
+  function chooseRotation() { // 每個方向都試一次，讀得最好的就是對的方向（也可以在「畫面診斷」自己選）
     if (!video.videoWidth) return;
-    var opts = video.videoWidth > video.videoHeight ? [0, 1, -1] : [0, 1, -1], best = null;
-    opts.forEach(function (d) { drawVideo(d); var r = VISION.read(pixels(), { recal: true }); var sc = r.ok ? r.score : 0; if (!best || sc > best.sc) best = { sc: sc, d: d, g: VISION.geo() }; });
-    rotDir = best.d; drawVideo(rotDir); if (best.sc > 0) VISION.setGeo(best.g);
+    var fixed = $('#rotSel') ? $('#rotSel').value : 'auto';
+    if (fixed !== 'auto') { rotDir = +fixed; drawVideo(rotDir); VISION.read(pixels(), { recal: true }); return; }
+    var keep = VISION.geo(), best = null;
+    [0, 1, -1, 2].forEach(function (d) {
+      drawVideo(d); VISION.setGeo({ ok: false });
+      var r = VISION.read(pixels(), { recal: true }), q = readQuality(r);
+      if (!best || q > best.q) best = { q: q, d: d, g: VISION.geo() };
+    });
+    rotDir = best.d; drawVideo(rotDir);
+    VISION.setGeo(best.q > 0 ? best.g : keep);
   }
   function grabVideo() {
     if (!stream || !video.videoWidth) return false;
@@ -2490,8 +2503,8 @@ var VISION = (function () {
   function liveTick() { if (!grabVideo()) return; liveStep(); }
   function liveStep() {
     var rec = recognizeAndApply(true);
-    badFrames = rec && rec.ok ? 0 : badFrames + 1;
-    if (badFrames > 0 && badFrames % 8 === 0 && stream) chooseRotation(); // 一直找不到牌桌：可能換了方向
+    badFrames = rec && rec.ok && (rec.wall != null || rec.hand.length >= 4) ? 0 : badFrames + 1;
+    if (badFrames > 0 && badFrames % 6 === 0 && stream) chooseRotation(); // 一直讀不到：可能換了方向
     simpleStatus();
     return rec;
   }
@@ -2735,7 +2748,7 @@ var VISION = (function () {
       var c = $('#sThumb'), w = 300, hh = Math.round(w * frame.height / Math.max(1, frame.width)); c.width = w; c.height = hh;
       var x = c.getContext('2d'); x.drawImage(frame, 0, 0, w, hh); drawCells(x, w, hh, lastRec, false);
       var g = VISION.geo();
-      $('#sDiag').textContent = '分享畫面 ' + video.videoWidth + '×' + video.videoHeight + '・轉向 ' + ({ 0: '不轉', 1: '順時針 90°', '-1': '逆時針 90°' })[rotDir] +
+      $('#sDiag').textContent = '分享畫面 ' + video.videoWidth + '×' + video.videoHeight + '・轉向 ' + ({ 0: '不轉', 1: '順時針 90°', '-1': '逆時針 90°', 2: '180°' })[rotDir] +
         (rec && rec.ok ? '・牌桌大小 ' + Math.round(g.s * 100) + '%' : '・找不到牌桌') + '・讀到 ' + n + ' 張手牌・' + new Date().toLocaleTimeString();
     }
   }
@@ -2769,6 +2782,7 @@ var VISION = (function () {
     $('#sStart').textContent = '停止';
     setTimeout(function () { $('#live').checked = true; $('#live').onchange(); }, 900);
   };
+  if ($('#rotSel')) $('#rotSel').onchange = function () { if (stream) { chooseRotation(); simpleStatus(); } };
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
   function resetGame() { CLAIMQ = null; LASTD = null; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; renderLog(); }
 
@@ -2778,7 +2792,8 @@ var VISION = (function () {
     vision: VISION, lastRec: function () { return lastRec; },
     adv: function () { return ADV; }, claimQ: function () { return CLAIMQ; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
     state: function () { return S; }, log: function () { return LOG; }, setState: function (o) { S = o; renderState(); }, reset: function () { resetGame(); },
-    simple: function () { simpleStatus(); }, frame: frame
+    simple: function () { simpleStatus(); }, frame: frame,
+    testStream: function (st) { stream = st; video.srcObject = st; return video.play(); }, chooseRotation: function () { chooseRotation(); return rotDir; }
   };
 
   // 範本管理（你教過的牌）

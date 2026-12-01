@@ -487,17 +487,27 @@
   function drawVideo(dir) {
     var vw = video.videoWidth, vh = video.videoHeight;
     if (!dir) { if (frame.width !== vw) frame.width = vw; if (frame.height !== vh) frame.height = vh; fctx.drawImage(video, 0, 0); return; }
+    if (dir === 2) { frame.width = vw; frame.height = vh; fctx.save(); fctx.translate(vw, vh); fctx.rotate(Math.PI); fctx.drawImage(video, 0, 0); fctx.restore(); return; }
     frame.width = vh; frame.height = vw;
     fctx.save();
     if (dir === 1) { fctx.translate(vh, 0); fctx.rotate(Math.PI / 2); } else { fctx.translate(0, vw); fctx.rotate(-Math.PI / 2); }
     fctx.drawImage(video, 0, 0); fctx.restore();
   }
   function pixels() { return { w: frame.width, h: frame.height, d: fctx.getImageData(0, 0, frame.width, frame.height).data }; }
-  function chooseRotation() { // 每個方向都找一次牌桌，找得到的就是對的方向
+  // 這個方向讀起來像不像牌桌：找得到牌桌、讀得到牌數、手牌讀得出來
+  function readQuality(r) { if (!r || !r.ok) return 0; var n = r.hand.filter(function (c) { return !c.low; }).length; return r.score + (r.wall != null ? 1 : 0) + (r.turn != null ? 0.5 : 0) + n / 13; }
+  function chooseRotation() { // 每個方向都試一次，讀得最好的就是對的方向（也可以在「畫面診斷」自己選）
     if (!video.videoWidth) return;
-    var opts = video.videoWidth > video.videoHeight ? [0, 1, -1] : [0, 1, -1], best = null;
-    opts.forEach(function (d) { drawVideo(d); var r = VISION.read(pixels(), { recal: true }); var sc = r.ok ? r.score : 0; if (!best || sc > best.sc) best = { sc: sc, d: d, g: VISION.geo() }; });
-    rotDir = best.d; drawVideo(rotDir); if (best.sc > 0) VISION.setGeo(best.g);
+    var fixed = $('#rotSel') ? $('#rotSel').value : 'auto';
+    if (fixed !== 'auto') { rotDir = +fixed; drawVideo(rotDir); VISION.read(pixels(), { recal: true }); return; }
+    var keep = VISION.geo(), best = null;
+    [0, 1, -1, 2].forEach(function (d) {
+      drawVideo(d); VISION.setGeo({ ok: false });
+      var r = VISION.read(pixels(), { recal: true }), q = readQuality(r);
+      if (!best || q > best.q) best = { q: q, d: d, g: VISION.geo() };
+    });
+    rotDir = best.d; drawVideo(rotDir);
+    VISION.setGeo(best.q > 0 ? best.g : keep);
   }
   function grabVideo() {
     if (!stream || !video.videoWidth) return false;
@@ -532,8 +542,8 @@
   function liveTick() { if (!grabVideo()) return; liveStep(); }
   function liveStep() {
     var rec = recognizeAndApply(true);
-    badFrames = rec && rec.ok ? 0 : badFrames + 1;
-    if (badFrames > 0 && badFrames % 8 === 0 && stream) chooseRotation(); // 一直找不到牌桌：可能換了方向
+    badFrames = rec && rec.ok && (rec.wall != null || rec.hand.length >= 4) ? 0 : badFrames + 1;
+    if (badFrames > 0 && badFrames % 6 === 0 && stream) chooseRotation(); // 一直讀不到：可能換了方向
     simpleStatus();
     return rec;
   }
@@ -777,7 +787,7 @@
       var c = $('#sThumb'), w = 300, hh = Math.round(w * frame.height / Math.max(1, frame.width)); c.width = w; c.height = hh;
       var x = c.getContext('2d'); x.drawImage(frame, 0, 0, w, hh); drawCells(x, w, hh, lastRec, false);
       var g = VISION.geo();
-      $('#sDiag').textContent = '分享畫面 ' + video.videoWidth + '×' + video.videoHeight + '・轉向 ' + ({ 0: '不轉', 1: '順時針 90°', '-1': '逆時針 90°' })[rotDir] +
+      $('#sDiag').textContent = '分享畫面 ' + video.videoWidth + '×' + video.videoHeight + '・轉向 ' + ({ 0: '不轉', 1: '順時針 90°', '-1': '逆時針 90°', 2: '180°' })[rotDir] +
         (rec && rec.ok ? '・牌桌大小 ' + Math.round(g.s * 100) + '%' : '・找不到牌桌') + '・讀到 ' + n + ' 張手牌・' + new Date().toLocaleTimeString();
     }
   }
@@ -811,6 +821,7 @@
     $('#sStart').textContent = '停止';
     setTimeout(function () { $('#live').checked = true; $('#live').onchange(); }, 900);
   };
+  if ($('#rotSel')) $('#rotSel').onchange = function () { if (stream) { chooseRotation(); simpleStatus(); } };
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
   function resetGame() { CLAIMQ = null; LASTD = null; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; renderLog(); }
 
@@ -820,7 +831,8 @@
     vision: VISION, lastRec: function () { return lastRec; },
     adv: function () { return ADV; }, claimQ: function () { return CLAIMQ; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
     state: function () { return S; }, log: function () { return LOG; }, setState: function (o) { S = o; renderState(); }, reset: function () { resetGame(); },
-    simple: function () { simpleStatus(); }, frame: frame
+    simple: function () { simpleStatus(); }, frame: frame,
+    testStream: function (st) { stream = st; video.srcObject = st; return video.play(); }, chooseRotation: function () { chooseRotation(); return rotDir; }
   };
 
   // 範本管理（你教過的牌）
