@@ -393,6 +393,10 @@
     var h = '', warn = handUnsure ? '<div class="sWarn">⚠ 手牌有 ' + handUnsure + ' 張讀不太準（橘框），建議可能不對：點一下那張告訴我</div>' : '';
     if (ADV.mode === 'discard') {
       var r = ADV.r;
+      // 手牌已經變了（剛摸了別張、讀牌剛更新）：舊的建議不要顯示，等新的算好
+      var hasT = function (t) { return S.drawn === t || S.hand.indexOf(t) >= 0; };
+      if (r && (!ADV.st || handKeyOf(ADV.st) !== handKeyOf(S) || !r.rows.length || !hasT(r.rows[0].tile))) r = null;
+      if (ADV.pre && !hasT(ADV.pre.t)) ADV.pre = null;
       if (!r && ADV.pre) h = '<div class="dMain"><span class="dLab">打</span>' + tileHTML(ADV.pre.t, 'huge') + '<span class="dSub">吃碰前先算好的<br>正在重新算…</span></div>';
       else if (!r) h = '<div class="dMain"><span class="dLab">算一下…</span></div>';
       else {
@@ -415,7 +419,7 @@
   }
   function markRecTile() { // 手牌那排把建議打的那張框起來
     document.querySelectorAll('#sHand .tile.rec').forEach(function (el) { el.classList.remove('rec'); });
-    if (ADV.mode !== 'discard' || !ADV.r || !ADV.r.rows.length) return;
+    if (ADV.mode !== 'discard' || !ADV.r || !ADV.r.rows.length || !ADV.st || handKeyOf(ADV.st) !== handKeyOf(S)) return;
     var t = ADV.r.rows[0].tile;
     if (S.drawn === t) { var d = document.querySelector('#sHand [data-hd] .tile'); if (d) { d.classList.add('rec'); return; } }
     var els = document.querySelectorAll('#sHand [data-hi]');

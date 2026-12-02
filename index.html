@@ -93,7 +93,7 @@ body:not(.adv) .advOnly{display:none!important}
 </head>
 <body>
 <header class="advOnly">
-  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.03-0143</small></h1>
+  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.03-0210</small></h1>
   <div class="tabs">
     <button data-p="pGame" class="on">牌局＋建議</button>
     <button data-p="pRead">讀牌</button>
@@ -107,7 +107,7 @@ body:not(.adv) .advOnly{display:none!important}
   <div class="row">
     <button class="pri sGo" id="sStart">開始</button>
     <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
-    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.03-0143</span>
+    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.03-0210</span>
     <button class="sm" id="sMore">進階</button>
   </div>
   <div id="sAdvice"><div class="muted">還沒有建議</div></div>
@@ -2366,6 +2366,10 @@ var VISION = (function () {
     var h = '', warn = handUnsure ? '<div class="sWarn">⚠ 手牌有 ' + handUnsure + ' 張讀不太準（橘框），建議可能不對：點一下那張告訴我</div>' : '';
     if (ADV.mode === 'discard') {
       var r = ADV.r;
+      // 手牌已經變了（剛摸了別張、讀牌剛更新）：舊的建議不要顯示，等新的算好
+      var hasT = function (t) { return S.drawn === t || S.hand.indexOf(t) >= 0; };
+      if (r && (!ADV.st || handKeyOf(ADV.st) !== handKeyOf(S) || !r.rows.length || !hasT(r.rows[0].tile))) r = null;
+      if (ADV.pre && !hasT(ADV.pre.t)) ADV.pre = null;
       if (!r && ADV.pre) h = '<div class="dMain"><span class="dLab">打</span>' + tileHTML(ADV.pre.t, 'huge') + '<span class="dSub">吃碰前先算好的<br>正在重新算…</span></div>';
       else if (!r) h = '<div class="dMain"><span class="dLab">算一下…</span></div>';
       else {
@@ -2388,7 +2392,7 @@ var VISION = (function () {
   }
   function markRecTile() { // 手牌那排把建議打的那張框起來
     document.querySelectorAll('#sHand .tile.rec').forEach(function (el) { el.classList.remove('rec'); });
-    if (ADV.mode !== 'discard' || !ADV.r || !ADV.r.rows.length) return;
+    if (ADV.mode !== 'discard' || !ADV.r || !ADV.r.rows.length || !ADV.st || handKeyOf(ADV.st) !== handKeyOf(S)) return;
     var t = ADV.r.rows[0].tile;
     if (S.drawn === t) { var d = document.querySelector('#sHand [data-hd] .tile'); if (d) { d.classList.add('rec'); return; } }
     var els = document.querySelectorAll('#sHand [data-hi]');
