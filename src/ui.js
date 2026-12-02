@@ -388,6 +388,49 @@
     });
     return res;
   }
+  // ---------- 語音提示（國語）：只念動作和牌 ----------
+  var VOICE = { on: false, last: '', voice: null };
+  try { VOICE.on = localStorage.getItem('mjhelper.voice') === '1'; } catch (e) { }
+  var NUMS = '一二三四五六七八九', SUITW = ['萬', '筒', '條'], HONW = ['東風', '南風', '西風', '北風', '紅中', '發財', '白板'];
+  function sayTile(t) { return t < 27 ? NUMS[t % 9] + SUITW[(t / 9) | 0] : HONW[t - 27]; }
+  function pickVoice() {
+    if (!window.speechSynthesis) return null;
+    var vs = speechSynthesis.getVoices();
+    return vs.filter(function (v) { return /zh[-_]TW/i.test(v.lang); })[0] || vs.filter(function (v) { return /^zh/i.test(v.lang) && !/HK|yue/i.test(v.lang); })[0] || null;
+  }
+  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = function () { VOICE.voice = pickVoice(); };
+  function speak(text, key) {
+    if (!VOICE.on || !window.speechSynthesis) return;
+    if (key && key === VOICE.last) return;
+    if (key) VOICE.last = key;
+    try {
+      speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(text);
+      u.lang = 'zh-TW'; u.rate = 1.1; if (!VOICE.voice) VOICE.voice = pickVoice(); if (VOICE.voice) u.voice = VOICE.voice;
+      speechSynthesis.speak(u);
+    } catch (e) { }
+  }
+  function setVoice(on) {
+    VOICE.on = on; try { localStorage.setItem('mjhelper.voice', on ? '1' : '0'); } catch (e) { }
+    if ($('#sVoice')) $('#sVoice').checked = on;
+    if (on) { VOICE.last = ''; speak('語音提示開啟'); } // iPad 要按一下才能出聲：開的時候先念一句
+    else if (window.speechSynthesis) speechSynthesis.cancel();
+  }
+  function voiceDiscard(r) {
+    var top = r.rows[0], pre = '';
+    if (r.tsumo && r.tsumo.ok) { speak('自摸！', 'd|' + handKeyOf(S) + '|tsumo'); return; }
+    if (top.why === 'safe' && r.danger) { var s2 = 1; for (var q = 2; q <= 3; q++) if (r.danger.opp[q].tenpai > r.danger.opp[s2].tenpai) s2 = q; pre = '小心' + SEATS[s2] + '，'; }
+    speak(pre + '打' + sayTile(top.tile), 'd|' + handKeyOf(S) + '|' + top.tile);
+  }
+  function voiceClaim(f) {
+    var r = f.r, seat = f.seat, key = 'c|' + (CLAIMQ ? CLAIMQ.at : '') + '|' + r.tile;
+    if (r.ron && r.ron.ok) { speak('胡！', key); return; }
+    if (!r.pass && r.opts.some(function (x) { return !x.skip; })) return; // 還在算
+    var d = seat == null || seat < 0 ? r.other : seatDecision(r, seat);
+    if (d.action === 'pass') { speak('過', key); return; }
+    var b = d.best;
+    speak(ACT[b.kind] + (b.discard != null ? '，打' + sayTile(b.discard) : ''), key);
+  }
   function renderSimpleAdvice() {
     var sb = $('#sAdvice'); if (!sb) return;
     var h = '', warn = handUnsure ? '<div class="sWarn">⚠ 手牌有 ' + handUnsure + ' 張讀不太準（橘框），建議可能不對：點一下那張告訴我</div>' : '';
@@ -402,6 +445,7 @@
       else {
         var top = r.rows[0];
         if (r.tsumo && r.tsumo.ok) h += '<div class="banner ron"><span class="bw">自摸！</span><span class="bs">' + r.tsumo.fan + ' 番＋花 ' + (S.flowers[0] || 0) + '</span></div>';
+        voiceDiscard(r);
         h += '<div class="dMain"><span class="dLab">打</span>' + tileHTML(top.tile, 'huge') + '<span class="dSub">' + whyText(r).replace('・', '<br>') + '<br>胡率 ' + pct(top.pWin) + '・放槍 ' + pct(top.pDeal) + '</span></div>';
         var alt = r.rows.slice(1, 3).filter(function (x) { return x.close; });
         if (alt.length) h += '<div class="muted">差不多的：' + alt.map(function (x) { return tileHTML(x.tile, 'mid'); }).join(' ') + '</div>';
@@ -412,6 +456,7 @@
       // 只有要做選擇的時候才給建議：遊戲在問要不要吃碰胡（或剛有人打了我能叫的牌）
       if (CLAIMQ && !foc.length && Date.now() - CLAIMQ.at < 15000) h += '<div class="banner wait"><span class="bs">遊戲在問要不要吃碰，這張我沒算到，請自己判斷</span></div>';
       foc.forEach(function (f) { h += bannerFor(f.r, f.seat); });
+      if (CLAIMQ && Date.now() - CLAIMQ.at < 15000 && foc.length) voiceClaim(foc[0]); // 只在遊戲問的時候念
       if (!h) h = '<div class="muted">等別人打牌…（輪到你打牌、或可以吃碰胡的時候才會出建議）</div>';
     } else h = '<div class="muted">' + (ADV.msg || '等你摸牌…') + '</div>';
     sb.innerHTML = warn + h;
@@ -610,13 +655,13 @@
     } else if (!(rivN === 0 && hadPlay)) stable('newhand', 0);
     var lows = 0;
     // 遊戲在問要不要吃碰槓胡：記下剛打出的那張、手牌哪幾張是亮的
-    var hadQ = !!CLAIMQ;
+    var hadQ = !!CLAIMQ, oldQ = CLAIMQ;
     if (rec.popup && !rec.popup.low) { LASTP[rec.popup.p] = { t: rec.popup.l, at: Date.now() }; if (rec.popup.p !== 0) LASTD = { s: rec.popup.p, t: rec.popup.l, at: Date.now() }; }
     CLAIMQ = null;
     if (rec.prompt && (rec.prompt.chi || rec.prompt.pon || rec.prompt.kong || rec.prompt.win) && rec.popup && rec.popup.p !== 0) {
       var br = rec.hand.map(function (c) { return c.br ? (c.br[0] + c.br[1] + c.br[2]) / 3 : 0; }), mx = Math.max.apply(null, br.concat([1]));
       var light = rec.hand.filter(function (c, i) { return br[i] >= mx * 0.93; }).map(lab);
-      CLAIMQ = { light: light, at: Date.now(), t: rec.popup.l, s: rec.popup.p, opts: rec.prompt };
+      CLAIMQ = { light: light, at: oldQ && oldQ.t === rec.popup.l && oldQ.s === rec.popup.p ? oldQ.at : Date.now(), t: rec.popup.l, s: rec.popup.p, opts: rec.prompt }; // 同一次詢問：時間不變（語音只念一次）
     }
     // 手牌、摸牌、自己的吃碰
     var hc = rec.hand, dc = rec.drawn, hLow = hc.filter(function (c) { return c.low; }).length + (dc && dc.low ? 1 : 0);
@@ -868,6 +913,7 @@
   $('#sStart').onclick = async function () {
     if (stream) { stopShare(); $('#sStart').textContent = '開始'; simpleStatus(); return; }
     $('#autoAnalyze').checked = true;
+    if (VOICE.on) setVoice(true); // 趁按按鈕的時候讓 iPad 允許出聲
     resetGame(); renderState(); // 清掉示範牌局
     await $('#btnShare').onclick();
     if (!stream) return;
@@ -875,6 +921,7 @@
     setTimeout(function () { $('#live').checked = true; $('#live').onchange(); }, 900);
   };
   if ($('#rotSel')) $('#rotSel').onchange = function () { if (stream) { chooseRotation(); simpleStatus(); } };
+  if ($('#sVoice')) { $('#sVoice').checked = VOICE.on; $('#sVoice').onchange = function () { setVoice(this.checked); }; }
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
   function resetGame() { CLAIMQ = null; LASTD = null; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
 
