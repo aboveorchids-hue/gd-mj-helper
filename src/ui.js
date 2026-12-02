@@ -656,7 +656,9 @@
     if (wall != null && (!quiet || !wallSeen || (wall <= S.wallLeft && wall >= S.wallLeft - 8) || wc >= 3)) { ns.wallLeft = wall; wallSeen = true; }
     // 圈風
     if (rec.round && stable('round', rec.round.l) >= (quiet ? 3 : 1)) ns.roundWind = rec.round.l - 27;
-    // 莊家：頭像上的「莊」；三家都沒有就是我。門風照莊家往下數（莊家是東）
+    // 門風：羅盤中間你這邊（下方）的字
+    if (rec.seat && stable('seat', rec.seat.l) >= (quiet ? 2 : 1)) ns.seatWind = rec.seat.l - 27;
+    // 莊家：頭像上的「莊」；三家都沒有就是我
     if (rec.dealer != null) { noBadgeN = 0; if (stable('dealer', rec.dealer) >= (quiet ? 2 : 1)) setDealer(ns, rec.dealer, '「莊」字'); }
     else if (hc.length >= 4 && ++noBadgeN >= (quiet ? 4 : 1)) setDealer(ns, 0, '三家都沒有「莊」字');
     if (streakPending && dealerSeen) {
@@ -682,7 +684,7 @@
   }
   function setDealer(ns, d, why) {
     if (d !== S.dealer || !dealerSeen) { if (d !== S.dealer) addLog('莊家是 ' + SEATS[d] + '（' + why + '）'); }
-    ns.dealer = d; ns.seatWind = (4 - d) % 4; dealerSeen = true; pendingDealer = false;
+    ns.dealer = d; dealerSeen = true; pendingDealer = false;
   }
   $('#btnRec').onclick = function () { recognizeAndApply(false); simpleStatus(); };
   // 一局結束時，把這局讀到的東西整理進紀錄，方便回頭對帳

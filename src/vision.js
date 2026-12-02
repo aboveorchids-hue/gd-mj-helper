@@ -371,6 +371,17 @@ var VISION = (function () {
     var f = feat(1096, 762, 30, 24, 0), m = match('W', f);
     return m.l >= 27 && m.s > 0.5 ? { l: m.l, s: m.s, s2: m.s2 } : null;
   }
+  // 門風：羅盤下方（你這邊）那個字
+  function readSeat() { // 四個字一起看：你、下家、對家、上家一定照「東南西北」的順序排
+    var P = [[1122, 879, 43, 35], [1237, 783, 41, 37], [1124, 701, 40, 37], [1003, 785, 44, 35]];
+    var ms = P.map(function (b) { return match('W', feat(b[0], b[1], b[2], b[3], 0)).all; });
+    var best = -1, bs = -9, second = -9;
+    for (var k = 0; k < 4; k++) {
+      var sc = 0; for (var p = 0; p < 4; p++) sc += ms[p][27 + (k + p) % 4] || 0;
+      if (sc > bs) { second = bs; bs = sc; best = k; } else if (sc > second) second = sc;
+    }
+    return bs / 4 > 0.5 ? { l: 27 + best, s: bs / 4, s2: second / 4 } : null;
+  }
   // 莊：頭像左上角的橘色圓「莊」
   var BADGE = { 2: [1600, 30, 140, 120], 3: [0, 430, 140, 120], 1: [1950, 420, 200, 140] };
   function readDealer() {
@@ -417,7 +428,7 @@ var VISION = (function () {
     out.ok = true; out.geo = { s: G.s, ox: G.ox, oy: G.oy };
     out.revealed = whiteFrac(830, 335, 700, 55, 175) > 0.35; // 一局結束：對家的牌翻開了
     readHand(out); readRivers(out); readOppMelds(out);
-    out.wall = readWall(); out.turn = readTurn(); out.round = readRound(); out.dealer = readDealer();
+    out.wall = readWall(); out.turn = readTurn(); out.round = readRound(); out.seat = readSeat(); out.dealer = readDealer();
     out.prompt = readPrompt(); out.popup = readPopup();
     return out;
   }
