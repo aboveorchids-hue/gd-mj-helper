@@ -112,15 +112,15 @@
       else openPicker('摸到的牌', function (t) { S.drawn = t; changed(); }, {});
     }
     else if (a === 'flower') { S.flowers[s] = Math.max(0, S.flowers[s] + +el.dataset.d); changed(); }
-    else if (a === 'rmMeld') { S.melds[s].splice(i, 1); changed(); }
+    else if (a === 'rmMeld') { S.melds[s].splice(i, 1); fixEdit('m', s); changed(); }
     else if (a === 'addMeld') openPicker(SEATS[s] + '的吃碰槓（吃選最小那張）', function (t, ty) {
       if (ty === 'chi' && (t >= 27 || MJ.numOf(t) > 7)) { alert('吃要選順子最小的那張（1～7）'); return; }
       S.melds[s].push({ type: ty, tile: t });
       if (s === 0) removeFromHand(ty, t);
-      changed();
+      fixEdit('m', s); changed();
     }, { meld: true });
-    else if (a === 'rmDisc') { S.discards[s].splice(i, 1); changed(); }
-    else if (a === 'addDisc') openPicker(SEATS[s] + '打出的牌（可連續點）', function (t) { S.discards[s].push(t); changed(); }, {});
+    else if (a === 'rmDisc') { S.discards[s].splice(i, 1); fixEdit('d', s); changed(); }
+    else if (a === 'addDisc') openPicker(SEATS[s] + '打出的牌（可連續點）', function (t) { S.discards[s].push(t); fixEdit('d', s); changed(); }, {});
   });
   $('#stateBox').addEventListener('change', function (e) {
     var el = e.target; if (el.dataset.act === 'tenpai') { S.tenpai[+el.dataset.s] = el.value === '' ? null : +el.value; changed(); }
@@ -452,8 +452,15 @@
   var video = $('#video');
   var stream = null, liveTimer = null, curPage = 'pGame';
   var RAW = [[], [], [], []];
-  var handUnsure = 0, lastHand = [], lastDrawn = null, lastOpp = [null, [], [], []], overTiles = [];
+  var lastMy = [], handUnsure = 0, lastHand = [], lastDrawn = null, lastOpp = [null, [], [], []], overTiles = [];
   var MCLAIM = [[], [], [], []], DISCN = [0, 0, 0, 0];
+  // 你改過的：這一局之內讀牌不會再蓋掉（OVR.riv[家][第幾張]、OVR.m[家][第幾組]；在「牌局」頁手動增刪就整家鎖住，只接後面新增的）
+  var OVR = newOvr(), lastRiv = [[], [], [], []];
+  function newOvr() { return { riv: [{}, {}, {}, {}], m: [{}, {}, {}, {}], dfix: [null, null, null, null], mfix: [null, null, null, null] }; }
+  function fixEdit(kind, s) {
+    if (kind === 'd') OVR.dfix[s] = { list: S.discards[s].slice(), readLen: lastRec && lastRec.ok ? lastRec.rivers[s].length : S.discards[s].length };
+    else OVR.mfix[s] = { list: JSON.parse(JSON.stringify(S.melds[s])), readLen: lastRec && lastRec.ok ? (s === 0 ? lastRec.melds0.length : (lastRec.omelds[s] || []).length) : S.melds[s].length };
+  }
   var lastRec = null, recFrame = 0, LASTP = [null, null, null, null]; // LASTP：每家剛剛放大顯示打出的那張
   var ST = {}; // 連續幾張畫面讀到一樣的東西
   function stable(name, key) { var o = ST[name]; if (o && o.k === key) o.n++; else ST[name] = o = { k: key, n: 1 }; return o.n; }
@@ -592,7 +599,7 @@
     // 新的一局：牌河都空了、剩餘牌數變多
     if (hadPlay && rivN === 0 && wall != null && wall > S.wallLeft + 6 && stable('newhand', 1) >= 2) {
       handEndSummary();
-      RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {};
+      RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; OVR = newOvr();
       prevDealer = dealerSeen ? S.dealer : null; dealerSeen = false; streakPending = prevDealer != null; noBadgeN = 0;
       ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims;
       pendingDealer = true; addLog('—— 新的一局 ——');
@@ -617,7 +624,9 @@
       if (!quiet || ((n === 13 || n === 14) && myOK && (hLow === 0 || hs >= 2))) {
         ns.hand = hc.map(lab).filter(function (x) { return x != null; });
         ns.drawn = dc ? lab(dc) : null;
-        ns.melds[0] = my.filter(function (m) { return m; });
+        var my2 = my.map(function (m, j) { return OVR.m[0][j] || m; }).filter(function (m) { return m; });
+        if (OVR.mfix[0]) my2 = OVR.mfix[0].list.concat(my2.slice(OVR.mfix[0].readLen));
+        ns.melds[0] = my2; lastMy = rec.melds0;
         lastHand = hc; lastDrawn = dc; handUnsure = hLow;
       }
       lows += hLow;
@@ -625,7 +634,10 @@
     // 牌河：一局之內只會一張一張變多；被吃碰走時最後一張不見。其他變化（被動畫擋住）要連續好幾張畫面一樣才算
     var frozen = rec.revealed; // 一局結束翻牌：牌河、吃碰都不再更新
     for (var p = 0; p < 4 && !frozen; p++) {
-      var cells = rec.rivers[p], prev = S.discards[p], list = riverList(p, cells, prev.length === cells.length || prev.length === cells.length - 1 ? prev : null).filter(function (x) { return x != null; });
+      var cells = rec.rivers[p], prev = S.discards[p], list = riverList(p, cells, prev.length === cells.length || prev.length === cells.length - 1 ? prev : null);
+      Object.keys(OVR.riv[p]).forEach(function (i) { if (+i < list.length) list[+i] = OVR.riv[p][i]; });
+      list = list.filter(function (x) { return x != null; });
+      if (OVR.dfix[p]) list = OVR.dfix[p].list.concat(list.slice(OVR.dfix[p].readLen));
       var low = cells.filter(function (c) { return c.low; }).length; lows += low;
       var rk = list.join(','), rs = stable('riv' + p, rk);
       if (rk === prev.join(',')) continue;
@@ -633,17 +645,19 @@
       var grow = list.length > prev.length && list.length <= prev.length + 2 && pre;
       var claimed = list.length === prev.length - 1 && list.every(function (t, i) { return prev[i] === t; });
       var ok = !quiet || (grow && (!cells[cells.length - 1].low || rs >= 2)) || (claimed && rs >= 2) || (list.length >= prev.length - 1 && list.length <= prev.length + 1 && rs >= 3) || (rs >= 6 && list.length >= prev.length);
-      if (ok) { RAW[p] = list.slice(); ns.discards[p] = list; }
+      if (ok) { RAW[p] = list.slice(); ns.discards[p] = list; lastRiv[p] = cells; }
     }
     // 對手的吃碰槓、花（一次多一組／一張；跳太多要等久一點）
     for (p = 1; p < 4 && !frozen; p++) {
       var om = rec.omelds[p];
       if (om) {
-        var ms = om.map(oppMeld), mk = JSON.stringify(ms), os = stable('om' + p, mk), old = S.melds[p];
+        var ms = om.map(function (g, j) { return OVR.m[p][j] || oppMeld(g); });
+        if (OVR.mfix[p]) ms = OVR.mfix[p].list.concat(ms.slice(OVR.mfix[p].readLen));
+        var mk = JSON.stringify(ms), os = stable('om' + p, mk), old = S.melds[p];
         var okm = !quiet || (ms.length >= old.length && os >= (ms.length <= old.length + 1 ? 3 : 6));
         if (okm) {
           ns.melds[p] = ms.map(function (m, i) { var o = old[i]; return (m.tile == null && o && o.tile != null) ? o : m; });
-          lastOpp[p] = om;
+          lastOpp[p] = OVR.mfix[p] ? null : om;
         }
       }
       var fl = rec.flowers[p];
@@ -736,16 +750,26 @@
 
   // ---------- 簡單模式：一個按鈕＝分享畫面＋自動讀牌＋自動建議；讀錯的牌點一下就能教它 ----------
   function teach(cell, title, after) {
-    if (!cell || !cell.f) { alert('這張要等下一次讀到畫面才能修正'); return; }
     openPicker(title, function (t) {
-      if (t >= 0 && t <= 34) {
+      if (cell && cell.f && t >= 0 && t <= 34) {
         VISION.addTemplate(cell.v, t, cell.f);
         CFG.userTemplates.push({ v: cell.v, l: t, q: b64q(cell.f) }); save(); $('#tplCount').textContent = CFG.userTemplates.length;
       }
-      cell.l = t; cell.low = false; cell.s = 1;
+      if (cell) { cell.l = t; cell.low = false; cell.s = 1; }
       after(t);
-      alert('記住了：之後會認得這張');
+      if (cell && cell.f) alert('記住了：之後會認得這張');
     }, {});
+  }
+  // 改一組吃碰槓：選種類和牌（吃選最小那張）；點的那張順便教給讀牌
+  function meldFix(cell, q, x, title, after) {
+    $('#pkMeldType').value = x && x.tile != null ? x.type : 'pon';
+    openPicker(title + '（吃選最小那張）', function (t, ty) {
+      if (t < 0 || t > 33) return;
+      if (ty === 'chi' && (t >= 27 || MJ.numOf(t) > 7)) { alert('吃要選順子最小的那張（1～7）'); return; }
+      var at = ty === 'chi' ? t + Math.min(q, 2) : t;
+      if (cell && cell.f) { VISION.addTemplate(cell.v, at, cell.f); CFG.userTemplates.push({ v: cell.v, l: at, q: b64q(cell.f) }); save(); $('#tplCount').textContent = CFG.userTemplates.length; cell.l = at; cell.low = false; }
+      after({ type: ty, tile: t });
+    }, { meld: true });
   }
   var dirKey = '', dirText = '';
   function simpleStatus() {
@@ -758,7 +782,7 @@
     var h = '';
     lastHand.forEach(function (c, i) { h += '<span class="tap" data-hi="' + i + '">' + tileHTML(c.l, 'smt' + (c.low ? ' unsure' : '')) + '</span>'; });
     if (S.drawn != null) h += ' <span class="tap" data-hd="1">' + tileHTML(S.drawn, 'smt hl' + (lastDrawn && lastDrawn.low ? ' unsure' : '')) + '</span>';
-    S.melds[0].forEach(function (x) { h += ' <span class="meld">' + AI.meldTiles(x).map(function (t) { return tileHTML(t, 'smt'); }).join('') + '</span>'; });
+    S.melds[0].forEach(function (x, j) { h += ' <span class="meld">' + AI.meldTiles(x).map(function (t, q) { return '<span class="tap" data-mj="' + j + '" data-mq="' + q + '">' + tileHTML(t, 'smt') + '</span>'; }).join('') + '</span>'; });
     $('#sHand').innerHTML = h || '<span class="muted">（還沒讀到）</span>';
     markRecTile();
     // 對手的吃碰：看不清的牌顯示「?」，點一下就能教
@@ -767,13 +791,19 @@
       if (!S.melds[s].length && !S.flowers[s]) continue;
       o += '<span class="oppSeat">' + SEATS[s] + '：';
       S.melds[s].forEach(function (x, j) {
-        if (x.tile != null) o += '<span class="meld">' + AI.meldTiles(x).map(function (t) { return tileHTML(t, 'smt'); }).join('') + '</span>';
-        else o += '<span class="meld">' + [0, 1, 2].map(function (q) { var c = lastOpp[s] && lastOpp[s][j] && lastOpp[s][j][q]; return c && !c.low && c.l < 34 ? tileHTML(c.l, 'smt') : '<span class="tap" data-os="' + s + '" data-oj="' + j + '" data-oq="' + q + '"><span class="tile empty smt unsure">?</span></span>'; }).join('') + '</span>';
+        if (x.tile != null) o += '<span class="meld">' + AI.meldTiles(x).map(function (t, q) { return '<span class="tap" data-os="' + s + '" data-oj="' + j + '" data-oq="' + q + '">' + tileHTML(t, 'smt') + '</span>'; }).join('') + '</span>';
+        else o += '<span class="meld">' + [0, 1, 2].map(function (q) { var c = lastOpp[s] && lastOpp[s][j] && lastOpp[s][j][q]; return '<span class="tap" data-os="' + s + '" data-oj="' + j + '" data-oq="' + q + '">' + (c && !c.low && c.l < 34 ? tileHTML(c.l, 'smt') : '<span class="tile empty smt unsure">?</span>') + '</span>'; }).join('') + '</span>';
       });
       if (S.flowers[s]) o += ' 花 ' + S.flowers[s];
       o += '</span>';
     }
     $('#sOpp').innerHTML = o;
+    // 四家牌河：點一下可以改
+    var rv = '';
+    for (var p2 = 0; p2 < 4; p2++) {
+      rv += '<div class="row"><span class="lab">' + SEATS[p2] + '</span><span class="tiles">' + S.discards[p2].map(function (t, i) { return '<span class="tap" data-rp="' + p2 + '" data-ri="' + i + '">' + tileHTML(t, 'smt' + (OVR.riv[p2][i] != null ? ' hl' : '')) + '</span>'; }).join('') + '</span></div>';
+    }
+    $('#sRiv').innerHTML = rv;
     var warn = overTiles.length ? '⚠ ' + overTiles.join('、') + ' 看到超過 4 張，可能有讀錯' : '';
     // 目前的方向（前三名）：做得出來的機率、值幾番
     var dk = JSON.stringify([S.hand, S.drawn, S.melds[0], S.discards, S.melds, S.wallLeft]);
@@ -794,6 +824,15 @@
     }
   }
   $('#sHand').addEventListener('click', function (e) {
+    var mel = e.target.closest('[data-mj]');
+    if (mel) {
+      var j = +mel.dataset.mj, q = +mel.dataset.mq, g = lastMy[j], cell = g && g.cells[g.kind === 'akong' ? 0 : Math.min(q, g.cells.length - 1)];
+      meldFix(cell, q, S.melds[0][j], '你這組吃碰槓是什麼？', function (m) {
+        S.melds[0][j] = m; OVR.m[0][j] = m; ST.hand = null;
+        renderState(); scheduleAnalyze(); simpleStatus();
+      });
+      return;
+    }
     var el = e.target.closest('[data-hi],[data-hd]'); if (!el) return;
     if (el.dataset.hd) {
       teach(lastDrawn, '摸到的這張是什麼？', function (t) { S.drawn = t; renderState(); scheduleAnalyze(); simpleStatus(); });
@@ -808,9 +847,17 @@
   $('#sOpp').addEventListener('click', function (e) {
     var el = e.target.closest('[data-os]'); if (!el) return;
     var s = +el.dataset.os, j = +el.dataset.oj, q = +el.dataset.oq;
-    var g = lastOpp[s] && lastOpp[s][j], cell = g && g[q];
-    teach(cell, SEATS[s] + '吃碰的這張是什麼？', function () {
-      var m = oppMeld(g); if (m.tile != null) S.melds[s][j] = m; else if (m.got != null) S.melds[s][j] = m;
+    var g = lastOpp[s] && lastOpp[s][j], cell = g && q < 3 ? g[q] : null;
+    meldFix(cell, q, S.melds[s][j], SEATS[s] + '這組吃碰槓是什麼？', function (m) {
+      S.melds[s][j] = m; OVR.m[s][j] = m; ST['om' + s] = null;
+      renderState(); scheduleAnalyze(); simpleStatus();
+    });
+  });
+  $('#sRiv').addEventListener('click', function (e) {
+    var el = e.target.closest('[data-rp]'); if (!el) return;
+    var p = +el.dataset.rp, i = +el.dataset.ri, cell = lastRiv[p] && lastRiv[p][i];
+    teach(cell, SEATS[p] + '打出的第 ' + (i + 1) + ' 張是什麼？', function (t) {
+      S.discards[p][i] = t; OVR.riv[p][i] = t; ST['riv' + p] = null;
       renderState(); scheduleAnalyze(); simpleStatus();
     });
   });
@@ -825,7 +872,7 @@
   };
   if ($('#rotSel')) $('#rotSel').onchange = function () { if (stream) { chooseRotation(); simpleStatus(); } };
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
-  function resetGame() { CLAIMQ = null; LASTD = null; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; renderLog(); }
+  function resetGame() { CLAIMQ = null; LASTD = null; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
 
   // 給自動測試用
   window.MJDEBUG = {
