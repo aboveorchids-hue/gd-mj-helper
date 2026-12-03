@@ -39,12 +39,62 @@
     if (t === LBL_F) return '<span class="tile flower ' + extra + '">花</span>';
     if (t === LBL_E) return '<span class="tile empty ' + extra + '">空</span>';
     if (t === LBL_B) return '<span class="tile back ' + extra + '">背</span>';
+    if (t >= 9 && t < 27) return '<span class="tile pic ' + (t < 18 ? 'pin' : 'sou') + ' ' + extra + '">' + tileSVG(t) + '</span>';
     if (t < 27) {
       var cls = ['man', 'pin', 'sou'][MJ.suitOf(t)];
       return '<span class="tile ' + cls + ' ' + extra + '"><b>' + MJ.numOf(t) + '</b><i>' + ['萬', '筒', '索'][MJ.suitOf(t)] + '</i></span>';
     }
     var hc = t >= 31 ? ['red', 'grn', 'blu'][t - 31] : 'wind';
     return '<span class="tile hon ' + hc + ' ' + extra + '"><b>' + MJ.tname(t) + '</b></span>';
+  }
+
+  // 筒、條畫成真的麻將牌的樣子（圓點、竹子）
+  var SVGC = {};
+  var CB = '#1d58b8', CG = '#147a3b', CR = '#c0261b', CK = '#222';
+  function dot(x, y, r, c) {
+    return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + c + '"/><circle cx="' + x + '" cy="' + y + '" r="' + (r * 0.55) + '" fill="#fffdf6"/><circle cx="' + x + '" cy="' + y + '" r="' + (r * 0.36) + '" fill="' + c + '"/>';
+  }
+  function stick(x, y, h, c, rot) {
+    var w = 15, g = '<g' + (rot ? ' transform="rotate(' + rot + ' ' + x + ' ' + y + ')"' : '') + '>';
+    g += '<rect x="' + (x - w / 2) + '" y="' + (y - h / 2) + '" width="' + w + '" height="' + h + '" rx="5" fill="' + c + '"/>';
+    g += '<rect x="' + (x - 1.5) + '" y="' + (y - h / 2 + 4) + '" width="3" height="' + (h - 8) + '" fill="#fffdf6" opacity=".55"/>';
+    g += '<rect x="' + (x - w / 2 - 1) + '" y="' + (y - 2) + '" width="' + (w + 2) + '" height="4" rx="2" fill="' + c + '"/>';
+    return g + '</g>';
+  }
+  function tileSVG(t) {
+    if (SVGC[t]) return SVGC[t];
+    var n = t % 9 + 1, h = '', i;
+    if (t < 18) { // 筒
+      var P = {
+        1: [[50, 68, 34, 'big']], 2: [[50, 38, 17, CG], [50, 98, 17, CB]], 3: [[24, 28, 15, CB], [50, 68, 15, CR], [76, 108, 15, CG]],
+        4: [[28, 38, 16, CB], [72, 38, 16, CG], [28, 98, 16, CG], [72, 98, 16, CB]], 5: [[26, 30, 14, CB], [74, 30, 14, CG], [50, 68, 14, CR], [26, 106, 14, CG], [74, 106, 14, CB]],
+        6: [[30, 26, 13, CG], [70, 26, 13, CG], [30, 74, 13, CR], [70, 74, 13, CR], [30, 108, 13, CR], [70, 108, 13, CR]],
+        7: [[22, 18, 11, CG], [50, 32, 11, CG], [78, 46, 11, CG], [30, 82, 12, CR], [70, 82, 12, CR], [30, 112, 12, CR], [70, 112, 12, CR]],
+        8: [[30, 20, 12, CB], [70, 20, 12, CB], [30, 52, 12, CB], [70, 52, 12, CB], [30, 84, 12, CB], [70, 84, 12, CB], [30, 116, 12, CB], [70, 116, 12, CB]],
+        9: [[22, 24, 12, CB], [50, 24, 12, CB], [78, 24, 12, CB], [22, 68, 12, CR], [50, 68, 12, CR], [78, 68, 12, CR], [22, 112, 12, CG], [50, 112, 12, CG], [78, 112, 12, CG]]
+      }[n];
+      P.forEach(function (d) {
+        if (d[3] !== 'big') d = [d[0], d[1], Math.min(d[2] * 1.18, n === 2 ? 21 : n >= 7 ? 13.5 : n >= 5 ? 15.5 : 18), d[3]];
+        if (d[3] === 'big') { h += '<circle cx="50" cy="68" r="38" fill="' + CG + '"/><circle cx="50" cy="68" r="31" fill="#fffdf6"/><circle cx="50" cy="68" r="25" fill="' + CB + '"/><circle cx="50" cy="68" r="17" fill="#fffdf6"/><circle cx="50" cy="68" r="11" fill="' + CR + '"/>'; for (i = 0; i < 8; i++) { var a = i * Math.PI / 4; h += '<circle cx="' + (50 + 28 * Math.cos(a)).toFixed(1) + '" cy="' + (68 + 28 * Math.sin(a)).toFixed(1) + '" r="2.6" fill="#fffdf6"/>'; } }
+        else h += dot(d[0], d[1], d[2], d[3]);
+      });
+    } else { // 條
+      if (n === 1) { // 一條：小鳥
+        h += '<path d="M30 112 Q20 70 44 54 Q40 30 58 26 Q74 24 74 40 L84 42 L74 48 Q72 62 62 70 Q76 92 70 116 Z" fill="' + CG + '"/>';
+        h += '<path d="M30 112 Q26 124 18 128 M38 114 Q38 126 34 132 M46 114 Q50 126 50 132" stroke="' + CB + '" stroke-width="4" fill="none" stroke-linecap="round"/>';
+        h += '<circle cx="62" cy="36" r="4" fill="#fffdf6"/><circle cx="62" cy="36" r="2" fill="' + CK + '"/><path d="M44 54 Q54 74 50 96" stroke="' + CR + '" stroke-width="5" fill="none" stroke-linecap="round"/>';
+      } else {
+        var L = 44, S = {
+          2: [[50, 36, CG], [50, 100, CB]], 3: [[50, 36, CG], [28, 100, CB], [72, 100, CB]], 4: [[28, 36, CG], [72, 36, CB], [28, 100, CB], [72, 100, CG]],
+          5: [[22, 36, CG], [78, 36, CB], [50, 68, CR], [22, 100, CB], [78, 100, CG]], 6: [[20, 36, CG], [50, 36, CG], [80, 36, CG], [20, 100, CB], [50, 100, CB], [80, 100, CB]],
+          7: [[50, 22, CR, 30], [20, 68, CG, 34], [50, 68, CG, 34], [80, 68, CG, 34], [20, 112, CB, 34], [50, 112, CB, 34], [80, 112, CB, 34]],
+          8: [[18, 36, CG, 0, 18], [40, 36, CG, 0, -18], [60, 36, CG, 0, 18], [82, 36, CG, 0, -18], [18, 100, CB, 0, -18], [40, 100, CB, 0, 18], [60, 100, CB, 0, -18], [82, 100, CB, 0, 18]],
+          9: [[20, 24, CG, 34], [50, 24, CR, 34], [80, 24, CB, 34], [20, 68, CG, 34], [50, 68, CR, 34], [80, 68, CB, 34], [20, 112, CG, 34], [50, 112, CR, 34], [80, 112, CB, 34]]
+        }[n];
+        S.forEach(function (d) { h += stick(d[0], d[1], d[3] || L, d[2], d[4] || 0); });
+      }
+    }
+    return (SVGC[t] = '<svg viewBox="0 0 100 136" preserveAspectRatio="xMidYMid meet">' + h + '</svg>');
   }
 
   // ---------- 選牌器 ----------
@@ -927,6 +977,7 @@
 
   // 給自動測試用
   window.MJDEBUG = {
+    tileHTML: function (t, c) { return tileHTML(t, c); },
     loadImage: loadImageToFrame, recognizeAndApply: recognizeAndApply, liveStep: function () { return liveStep(); },
     vision: VISION, lastRec: function () { return lastRec; },
     adv: function () { return ADV; }, claimQ: function () { return CLAIMQ; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
