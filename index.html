@@ -94,7 +94,7 @@ body:not(.adv) .advOnly{display:none!important}
 </head>
 <body>
 <header class="advOnly">
-  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.03-0932</small></h1>
+  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.03-0943</small></h1>
   <div class="tabs">
     <button data-p="pGame" class="on">牌局＋建議</button>
     <button data-p="pRead">讀牌</button>
@@ -108,7 +108,7 @@ body:not(.adv) .advOnly{display:none!important}
   <div class="row">
     <button class="pri sGo" id="sStart">開始</button><label class="mini" style="margin-left:6px"><input type="checkbox" id="sVoice"> 語音提示</label>
     <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
-    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.03-0932</span>
+    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.03-0943</span>
     <button class="sm" id="sMore">進階</button>
   </div>
   <div id="sAdvice"><div class="muted">還沒有建議</div></div>
@@ -2834,15 +2834,31 @@ var VISION = (function () {
     }, {});
   }
   // 改一組吃碰槓：選種類和牌（吃選最小那張）；點的那張順便教給讀牌
-  function meldFix(cell, q, x, title, after) {
-    $('#pkMeldType').value = x && x.tile != null ? x.type : 'pon';
-    openPicker(title + '（吃選最小那張）', function (t, ty) {
+  // 吃碰槓裡畫面上看到的那幾張（看不清的是 null）
+  function meldShown(x, cells) {
+    if (x.ts) return x.ts.slice();
+    if (x.tile != null) return AI.meldTiles(x).slice();
+    return [0, 1, 2].map(function (q) { var c = cells && cells[q]; return c && !c.low && c.l < 34 ? c.l : null; });
+  }
+  // 改一張：其他張照原本的，再看三張是吃、碰還是還不完整
+  function meldFromTiles(ts, x) {
+    var known = ts.filter(function (u) { return u != null; });
+    if (ts.length === 4) return { type: x.type === 'akong' ? 'akong' : 'mkong', tile: known[known.length - 1] };
+    if (known.length === 3) { var m = meldOf(ts); if (m) return m; }
+    return { type: 'pon', tile: null, got: known.length ? known[0] : null, ts: ts };
+  }
+  // 點吃碰裡的一張：選這一張是什麼牌（槓的話四張一起改）
+  function meldFix(cells, q, x, title, after) {
+    var ts = meldShown(x, cells), was = ts[q];
+    openPicker(title, function (t) {
       if (t < 0 || t > 33) return;
-      if (ty === 'chi' && (t >= 27 || MJ.numOf(t) > 7)) { alert('吃要選順子最小的那張（1～7）'); return; }
-      var at = ty === 'chi' ? t + Math.min(q, 2) : t;
-      if (cell && cell.f) { VISION.addTemplate(cell.v, at, cell.f); CFG.userTemplates.push({ v: cell.v, l: at, q: b64q(cell.f) }); save(); $('#tplCount').textContent = CFG.userTemplates.length; cell.l = at; cell.low = false; }
-      after({ type: ty, tile: t });
-    }, { meld: true });
+      if (ts.length === 4) ts = [t, t, t, t]; else ts[q] = t;
+      // 教讀牌：找畫面上讀成原本那張的格子（吃的顯示順序跟畫面不一定一樣）
+      var cell = null;
+      if (cells) { var c0 = cells[q]; if (c0 && (c0.l === was || was == null)) cell = c0; else { var same = cells.filter(function (c) { return c && c.l === was; }); if (same.length === 1) cell = same[0]; } }
+      if (cell && cell.f) { VISION.addTemplate(cell.v, t, cell.f); CFG.userTemplates.push({ v: cell.v, l: t, q: b64q(cell.f) }); save(); $('#tplCount').textContent = CFG.userTemplates.length; cell.l = t; cell.low = false; }
+      after(meldFromTiles(ts, x));
+    }, {});
   }
   var dirKey = '', dirText = '';
   function simpleStatus() {
@@ -2855,7 +2871,7 @@ var VISION = (function () {
     var h = '';
     lastHand.forEach(function (c, i) { h += '<span class="tap" data-hi="' + i + '">' + tileHTML(c.l, 'smt' + (c.low ? ' unsure' : '')) + '</span>'; });
     if (S.drawn != null) h += ' <span class="tap" data-hd="1">' + tileHTML(S.drawn, 'smt hl' + (lastDrawn && lastDrawn.low ? ' unsure' : '')) + '</span>';
-    S.melds[0].forEach(function (x, j) { h += ' <span class="meld">' + AI.meldTiles(x).map(function (t, q) { return '<span class="tap" data-mj="' + j + '" data-mq="' + q + '">' + tileHTML(t, 'smt') + '</span>'; }).join('') + '</span>'; });
+    S.melds[0].forEach(function (x, j) { h += ' <span class="meld">' + meldShown(x, lastMy[j] && lastMy[j].cells).map(function (t, q) { return '<span class="tap" data-mj="' + j + '" data-mq="' + q + '">' + (t != null ? tileHTML(t, 'smt') : '<span class="tile empty smt unsure">?</span>') + '</span>'; }).join('') + '</span>'; });
     $('#sHand').innerHTML = h || '<span class="muted">（還沒讀到）</span>';
     markRecTile();
     // 對手的吃碰：看不清的牌顯示「?」，點一下就能教
@@ -2865,7 +2881,7 @@ var VISION = (function () {
       o += '<span class="oppSeat">' + SEATS[s] + '：';
       S.melds[s].forEach(function (x, j) {
         if (x.tile != null) o += '<span class="meld">' + AI.meldTiles(x).map(function (t, q) { return '<span class="tap" data-os="' + s + '" data-oj="' + j + '" data-oq="' + q + '">' + tileHTML(t, 'smt') + '</span>'; }).join('') + '</span>';
-        else o += '<span class="meld">' + [0, 1, 2].map(function (q) { var c = lastOpp[s] && lastOpp[s][j] && lastOpp[s][j][q]; return '<span class="tap" data-os="' + s + '" data-oj="' + j + '" data-oq="' + q + '">' + (c && !c.low && c.l < 34 ? tileHTML(c.l, 'smt') : '<span class="tile empty smt unsure">?</span>') + '</span>'; }).join('') + '</span>';
+        else o += '<span class="meld">' + meldShown(x, lastOpp[s] && lastOpp[s][j]).map(function (u, q) { return '<span class="tap" data-os="' + s + '" data-oj="' + j + '" data-oq="' + q + '">' + (u != null ? tileHTML(u, 'smt') : '<span class="tile empty smt unsure">?</span>') + '</span>'; }).join('') + '</span>';
       });
       if (S.flowers[s]) o += ' 花 ' + S.flowers[s];
       o += '</span>';
@@ -2899,8 +2915,8 @@ var VISION = (function () {
   $('#sHand').addEventListener('click', function (e) {
     var mel = e.target.closest('[data-mj]');
     if (mel) {
-      var j = +mel.dataset.mj, q = +mel.dataset.mq, g = lastMy[j], cell = g && g.cells[g.kind === 'akong' ? 0 : Math.min(q, g.cells.length - 1)];
-      meldFix(cell, q, S.melds[0][j], '你這組吃碰槓是什麼？', function (m) {
+      var j = +mel.dataset.mj, q = +mel.dataset.mq, g = lastMy[j];
+      meldFix(g ? g.cells : null, q, S.melds[0][j], '你吃碰的這張是什麼？', function (m) {
         S.melds[0][j] = m; OVR.m[0][j] = m; ST.hand = null;
         renderState(); scheduleAnalyze(); simpleStatus();
       });
@@ -2920,8 +2936,8 @@ var VISION = (function () {
   $('#sOpp').addEventListener('click', function (e) {
     var el = e.target.closest('[data-os]'); if (!el) return;
     var s = +el.dataset.os, j = +el.dataset.oj, q = +el.dataset.oq;
-    var g = lastOpp[s] && lastOpp[s][j], cell = g && q < 3 ? g[q] : null;
-    meldFix(cell, q, S.melds[s][j], SEATS[s] + '這組吃碰槓是什麼？', function (m) {
+    var g = lastOpp[s] && lastOpp[s][j];
+    meldFix(g, q, S.melds[s][j], SEATS[s] + '吃碰的這張是什麼？', function (m) {
       S.melds[s][j] = m; OVR.m[s][j] = m; ST['om' + s] = null;
       renderState(); scheduleAnalyze(); simpleStatus();
     });
