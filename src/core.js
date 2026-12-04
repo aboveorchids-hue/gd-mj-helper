@@ -314,7 +314,7 @@ var MJ = (function () {
     return tc;
   }
 
-  function finalize(fans) {
+  function finalize(fans, noChicken) { // noChicken：不算「無番和」（規劃打法時用：無番和太容易被一個小番破壞）
     // fans: {name:count}
     Object.keys(fans).sort(function (a, b) { return FAN[b] - FAN[a]; }).forEach(function (n) {
       if (!fans[n]) return; // 已被更高番種排除的，不再去排除別人
@@ -322,7 +322,7 @@ var MJ = (function () {
     });
     var list = [], total = 0;
     Object.keys(fans).forEach(function (n) { if (fans[n] > 0) { list.push([n, FAN[n], fans[n]]); total += FAN[n] * fans[n]; } });
-    if (total === 0) { list.push(['無番和', 5, 1]); total = 5; }
+    if (total === 0 && !noChicken) { list.push(['無番和', 5, 1]); total = 5; }
     list.sort(function (a, b) { return b[1] - a[1]; });
     return { fan: total, list: list };
   }
@@ -371,7 +371,7 @@ var MJ = (function () {
     if (m === 0) {
       // 十三么
       var yk = 0; for (i = 0; i < 34; i++) if (isYao(i) && c[i]) yk++;
-      if (yk === 13 && sum(c) === 14) { var f0 = { '十三么': 1 }; situational(ctx, f0, true); consider(finalize(f0)); }
+      if (yk === 13 && sum(c) === 14) { var f0 = { '十三么': 1 }; situational(ctx, f0, true); consider(finalize(f0, ctx.noChicken)); }
       // 七對
       var pairs = 0; for (i = 0; i < 34; i++) pairs += (c[i] / 2) | 0;
       var odd = false; for (i = 0; i < 34; i++) if (c[i] % 2) odd = true;
@@ -386,7 +386,7 @@ var MJ = (function () {
         }
         var g = c.filter(function (x) { return x; }).length;
         situational(ctx, f1, true);
-        consider(finalize(f1));
+        consider(finalize(f1, ctx.noChicken));
       }
       // 十三不靠 / 七星不靠
       if (sum(c) === 14 && c.every(function (x) { return x <= 1; })) {
@@ -399,7 +399,7 @@ var MJ = (function () {
           if (hn === 7) f2['七星不靠'] = 1; else f2['十三不靠'] = 1;
           if (kn === 9) f2['組合龍'] = 1;
           situational(ctx, f2, true);
-          consider(finalize(f2));
+          consider(finalize(f2, ctx.noChicken));
         }
       }
     }
@@ -419,7 +419,7 @@ var MJ = (function () {
           var types = {}; allTiles.forEach(function (t) { types[t < 27 ? suitOf(t) : (t < 31 ? 'w' : 'd')] = 1; });
           if (Object.keys(types).length === 5) f3['五門齊'] = 1;
           situational(ctx, f3, menzen);
-          consider(finalize(f3));
+          consider(finalize(f3, ctx.noChicken));
         });
       }
     }
@@ -511,7 +511,7 @@ var MJ = (function () {
           else if (o.shape === 'pen') F('邊張');
         }
         situational(ctx, fans, menzen);
-        var r = finalize(fans);
+        var r = finalize(fans, ctx.noChicken);
         consider(r);
       });
     });

@@ -94,7 +94,7 @@ body:not(.adv) .advOnly{display:none!important}
 </head>
 <body>
 <header class="advOnly">
-  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.04-1511</small></h1>
+  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.04-1527</small></h1>
   <div class="tabs">
     <button data-p="pGame" class="on">牌局＋建議</button>
     <button data-p="pRead">讀牌</button>
@@ -108,7 +108,7 @@ body:not(.adv) .advOnly{display:none!important}
   <div class="row">
     <button class="pri sGo" id="sStart">開始</button><label class="mini" style="margin-left:6px"><input type="checkbox" id="sVoice"> 語音提示</label>
     <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
-    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.04-1511</span>
+    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.04-1527</span>
     <button class="sm" id="sMore">進階</button>
   </div>
   <div id="sAdvice"><div class="muted">還沒有建議</div></div>
@@ -576,7 +576,7 @@ var MJ = (function () {
     return tc;
   }
 
-  function finalize(fans) {
+  function finalize(fans, noChicken) { // noChicken：不算「無番和」（規劃打法時用：無番和太容易被一個小番破壞）
     // fans: {name:count}
     Object.keys(fans).sort(function (a, b) { return FAN[b] - FAN[a]; }).forEach(function (n) {
       if (!fans[n]) return; // 已被更高番種排除的，不再去排除別人
@@ -584,7 +584,7 @@ var MJ = (function () {
     });
     var list = [], total = 0;
     Object.keys(fans).forEach(function (n) { if (fans[n] > 0) { list.push([n, FAN[n], fans[n]]); total += FAN[n] * fans[n]; } });
-    if (total === 0) { list.push(['無番和', 5, 1]); total = 5; }
+    if (total === 0 && !noChicken) { list.push(['無番和', 5, 1]); total = 5; }
     list.sort(function (a, b) { return b[1] - a[1]; });
     return { fan: total, list: list };
   }
@@ -633,7 +633,7 @@ var MJ = (function () {
     if (m === 0) {
       // 十三么
       var yk = 0; for (i = 0; i < 34; i++) if (isYao(i) && c[i]) yk++;
-      if (yk === 13 && sum(c) === 14) { var f0 = { '十三么': 1 }; situational(ctx, f0, true); consider(finalize(f0)); }
+      if (yk === 13 && sum(c) === 14) { var f0 = { '十三么': 1 }; situational(ctx, f0, true); consider(finalize(f0, ctx.noChicken)); }
       // 七對
       var pairs = 0; for (i = 0; i < 34; i++) pairs += (c[i] / 2) | 0;
       var odd = false; for (i = 0; i < 34; i++) if (c[i] % 2) odd = true;
@@ -648,7 +648,7 @@ var MJ = (function () {
         }
         var g = c.filter(function (x) { return x; }).length;
         situational(ctx, f1, true);
-        consider(finalize(f1));
+        consider(finalize(f1, ctx.noChicken));
       }
       // 十三不靠 / 七星不靠
       if (sum(c) === 14 && c.every(function (x) { return x <= 1; })) {
@@ -661,7 +661,7 @@ var MJ = (function () {
           if (hn === 7) f2['七星不靠'] = 1; else f2['十三不靠'] = 1;
           if (kn === 9) f2['組合龍'] = 1;
           situational(ctx, f2, true);
-          consider(finalize(f2));
+          consider(finalize(f2, ctx.noChicken));
         }
       }
     }
@@ -681,7 +681,7 @@ var MJ = (function () {
           var types = {}; allTiles.forEach(function (t) { types[t < 27 ? suitOf(t) : (t < 31 ? 'w' : 'd')] = 1; });
           if (Object.keys(types).length === 5) f3['五門齊'] = 1;
           situational(ctx, f3, menzen);
-          consider(finalize(f3));
+          consider(finalize(f3, ctx.noChicken));
         });
       }
     }
@@ -773,7 +773,7 @@ var MJ = (function () {
           else if (o.shape === 'pen') F('邊張');
         }
         situational(ctx, fans, menzen);
-        var r = finalize(fans);
+        var r = finalize(fans, ctx.noChicken);
         consider(r);
       });
     });
@@ -1260,19 +1260,20 @@ var AI = (function () {
   // 聽牌時：哪幾張胡了夠三番（放槍夠＝1 張，只有自摸才夠＝0.35 張）
   function validWaits(st, c13, m, unseen, memo) {
     var key = 'v' + c13.join(''), hit = memo && memo.get(key); if (hit) return hit;
-    var W = 0, FW = 0, tiles = [], hand = toList(c13), fl = st.flowers[0] || 0, tb = tableCounts(st);
+    var W = 0, WR = 0, FW = 0, tiles = [], hand = toList(c13), fl = st.flowers[0] || 0, tb = tableCounts(st);
     for (var w = 0; w < 34; w++) {
       var u = unseen[w]; if (!u || c13[w] >= 4) continue;
       c13[w]++;
       if (MJ.shanten(c13, m) === -1) {
-        var base = { hand: hand.concat([w]), melds: st.melds[0], winTile: w, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: tb[w] === 3 };
+        // 規劃時不靠「無番和」：吃碰後完全沒番的牌，只要多一個小番（缺一門、邊張…）就變成不夠番
+        var base = { hand: hand.concat([w]), melds: st.melds[0], winTile: w, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: tb[w] === 3, noChicken: true };
         var ron = winValue(st, Object.assign({ selfDraw: false }, base), fl), tsu = winValue(st, Object.assign({ selfDraw: true }, base), fl);
         var k = ron && ron.ok ? 1 : tsu && tsu.ok ? TSUMO_SHARE : 0;
-        if (k) { W += u * k; FW += u * k * (ron && ron.ok ? ron.fan : tsu.fan); tiles.push(w); }
+        if (k) { W += u * k; if (k === 1) WR += u; FW += u * k * (ron && ron.ok ? ron.fan : tsu.fan); tiles.push(w); }
       }
       c13[w]--;
     }
-    var r = { W: W, fan: W ? FW / W : 0, tiles: tiles };
+    var r = { W: W, WR: WR, fan: W ? FW / W : 0, tiles: tiles };
     if (memo) memo.set(key, r);
     return r;
   }
@@ -1288,7 +1289,7 @@ var AI = (function () {
         for (var d = 0; d < 34; d++) {
           if (!c13[d] || d === x) continue;
           c13[d]--;
-          if (MJ.shanten(c13, m) === 0) { var vw = validWaits(st, c13, m, unseen, memo); if (vw.W > 0 && (!best || vw.W > best.W || (vw.W === best.W && vw.fan > best.fan))) best = vw; }
+          if (MJ.shanten(c13, m) === 0) { var vw = validWaits(st, c13, m, unseen, memo); if (vw.WR > 0 && (!best || vw.W > best.W || (vw.W === best.W && vw.fan > best.fan))) best = vw; }
           c13[d]++;
         }
         if (best) { U += u; FU += u * best.fan; tiles.push(x); }
@@ -1326,7 +1327,7 @@ var AI = (function () {
     var s = MJ.shanten(c13, m);
     if (s === 0) {
       var vw = validWaits(st, c13, m, unseen, memo);
-      if (vw.W > 0) return { vs: 0, uke: vw.W, tiles: vw.tiles, fan: vw.fan, target: '聽牌', exact: true, s: s };
+      if (vw.WR > 0) return { vs: 0, uke: vw.W, tiles: vw.tiles, fan: vw.fan, target: '聽牌', exact: true, s: s }; // 要有放槍也夠三番的牌才算聽好（只有自摸夠的，遊戲的糊牌提示會顯示不到三番）
       var o0 = oneStep(st, c13, m, unseen, memo, true); // 聽了但番不夠：換一張變成夠番的聽牌
       if (o0.U > 0) return { vs: 1, uke: o0.U, tiles: o0.tiles, fan: o0.fan, target: '換聽湊番', exact: true, s: s };
     } else if (s === 1) {

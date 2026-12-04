@@ -467,19 +467,20 @@ var AI = (function () {
   // 聽牌時：哪幾張胡了夠三番（放槍夠＝1 張，只有自摸才夠＝0.35 張）
   function validWaits(st, c13, m, unseen, memo) {
     var key = 'v' + c13.join(''), hit = memo && memo.get(key); if (hit) return hit;
-    var W = 0, FW = 0, tiles = [], hand = toList(c13), fl = st.flowers[0] || 0, tb = tableCounts(st);
+    var W = 0, WR = 0, FW = 0, tiles = [], hand = toList(c13), fl = st.flowers[0] || 0, tb = tableCounts(st);
     for (var w = 0; w < 34; w++) {
       var u = unseen[w]; if (!u || c13[w] >= 4) continue;
       c13[w]++;
       if (MJ.shanten(c13, m) === -1) {
-        var base = { hand: hand.concat([w]), melds: st.melds[0], winTile: w, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: tb[w] === 3 };
+        // 規劃時不靠「無番和」：吃碰後完全沒番的牌，只要多一個小番（缺一門、邊張…）就變成不夠番
+        var base = { hand: hand.concat([w]), melds: st.melds[0], winTile: w, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: tb[w] === 3, noChicken: true };
         var ron = winValue(st, Object.assign({ selfDraw: false }, base), fl), tsu = winValue(st, Object.assign({ selfDraw: true }, base), fl);
         var k = ron && ron.ok ? 1 : tsu && tsu.ok ? TSUMO_SHARE : 0;
-        if (k) { W += u * k; FW += u * k * (ron && ron.ok ? ron.fan : tsu.fan); tiles.push(w); }
+        if (k) { W += u * k; if (k === 1) WR += u; FW += u * k * (ron && ron.ok ? ron.fan : tsu.fan); tiles.push(w); }
       }
       c13[w]--;
     }
-    var r = { W: W, fan: W ? FW / W : 0, tiles: tiles };
+    var r = { W: W, WR: WR, fan: W ? FW / W : 0, tiles: tiles };
     if (memo) memo.set(key, r);
     return r;
   }
@@ -495,7 +496,7 @@ var AI = (function () {
         for (var d = 0; d < 34; d++) {
           if (!c13[d] || d === x) continue;
           c13[d]--;
-          if (MJ.shanten(c13, m) === 0) { var vw = validWaits(st, c13, m, unseen, memo); if (vw.W > 0 && (!best || vw.W > best.W || (vw.W === best.W && vw.fan > best.fan))) best = vw; }
+          if (MJ.shanten(c13, m) === 0) { var vw = validWaits(st, c13, m, unseen, memo); if (vw.WR > 0 && (!best || vw.W > best.W || (vw.W === best.W && vw.fan > best.fan))) best = vw; }
           c13[d]++;
         }
         if (best) { U += u; FU += u * best.fan; tiles.push(x); }
@@ -533,7 +534,7 @@ var AI = (function () {
     var s = MJ.shanten(c13, m);
     if (s === 0) {
       var vw = validWaits(st, c13, m, unseen, memo);
-      if (vw.W > 0) return { vs: 0, uke: vw.W, tiles: vw.tiles, fan: vw.fan, target: '聽牌', exact: true, s: s };
+      if (vw.WR > 0) return { vs: 0, uke: vw.W, tiles: vw.tiles, fan: vw.fan, target: '聽牌', exact: true, s: s }; // 要有放槍也夠三番的牌才算聽好（只有自摸夠的，遊戲的糊牌提示會顯示不到三番）
       var o0 = oneStep(st, c13, m, unseen, memo, true); // 聽了但番不夠：換一張變成夠番的聽牌
       if (o0.U > 0) return { vs: 1, uke: o0.U, tiles: o0.tiles, fan: o0.fan, target: '換聽湊番', exact: true, s: s };
     } else if (s === 1) {
