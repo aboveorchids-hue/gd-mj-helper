@@ -19,6 +19,15 @@ var AI = (function () {
     }
     return v;
   }
+  // 桌面上看得到的（四家牌河＋四家吃碰，不含自己的暗牌）：和絕張要其他三張都在桌面上
+  function tableCounts(st) {
+    var v = MJ.zeros();
+    for (var s = 0; s < 4; s++) {
+      (st.discards[s] || []).forEach(function (t) { v[t]++; });
+      (st.melds[s] || []).forEach(function (x) { meldTiles(x).forEach(function (t) { v[t]++; }); });
+    }
+    return v;
+  }
   function unseenCounts(st) {
     var v = visibleCounts(st), u = MJ.zeros();
     for (var i = 0; i < 34; i++) u[i] = Math.max(0, 4 - v[i]);
@@ -458,12 +467,12 @@ var AI = (function () {
   // 聽牌時：哪幾張胡了夠三番（放槍夠＝1 張，只有自摸才夠＝0.35 張）
   function validWaits(st, c13, m, unseen, memo) {
     var key = 'v' + c13.join(''), hit = memo && memo.get(key); if (hit) return hit;
-    var W = 0, FW = 0, tiles = [], hand = toList(c13), fl = st.flowers[0] || 0;
+    var W = 0, FW = 0, tiles = [], hand = toList(c13), fl = st.flowers[0] || 0, tb = tableCounts(st);
     for (var w = 0; w < 34; w++) {
       var u = unseen[w]; if (!u || c13[w] >= 4) continue;
       c13[w]++;
       if (MJ.shanten(c13, m) === -1) {
-        var base = { hand: hand.concat([w]), melds: st.melds[0], winTile: w, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: u === 1 };
+        var base = { hand: hand.concat([w]), melds: st.melds[0], winTile: w, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: tb[w] === 3 };
         var ron = winValue(st, Object.assign({ selfDraw: false }, base), fl), tsu = winValue(st, Object.assign({ selfDraw: true }, base), fl);
         var k = ron && ron.ok ? 1 : tsu && tsu.ok ? TSUMO_SHARE : 0;
         if (k) { W += u * k; FW += u * k * (ron && ron.ok ? ron.fan : tsu.fan); tiles.push(w); }
@@ -557,8 +566,9 @@ var AI = (function () {
     var rw = st.riskWeight == null ? 1.2 : st.riskWeight, open = isOpen(st.melds[0]);
     var tsumo = null;
     if (st.drawn != null && MJ.shanten(c14, m) === -1) {
-      tsumo = winValue(st, { hand: all, melds: st.melds[0], winTile: st.drawn, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: st.wallLeft <= 0 }, st.flowers[0] || 0);
-      if (tsumo) tsumo.detail = MJ.scoreHand({ hand: all, melds: st.melds[0], winTile: st.drawn, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind });
+      var last = tableCounts(st)[st.drawn] === 3;
+      tsumo = winValue(st, { hand: all, melds: st.melds[0], winTile: st.drawn, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: st.wallLeft <= 0, lastTile: last }, st.flowers[0] || 0);
+      if (tsumo) tsumo.detail = MJ.scoreHand({ hand: all, melds: st.melds[0], winTile: st.drawn, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: st.wallLeft <= 0, lastTile: last });
     }
     var list = [];
     for (var t = 0; t < 34; t++) if (c14[t]) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
@@ -612,7 +622,7 @@ var AI = (function () {
   function claimPlan(st) {
     var m = st.melds[0].length;
     if (st.drawn != null || st.hand.length + 3 * m !== 13) return null;
-    var c = MJ.toCounts(st.hand), unseen = unseenCounts(st), s0 = MJ.shanten(c, m);
+    var c = MJ.toCounts(st.hand), unseen = unseenCounts(st), s0 = MJ.shanten(c, m), tb = tableCounts(st);
     var isDealer = st.dealer === 0, db = MJ.dealerBonus(st.streak), fl = st.flowers[0] || 0;
     var tiles = [];
     for (var t = 0; t < 34; t++) {
@@ -621,7 +631,7 @@ var AI = (function () {
       if (c[t] < 4) {
         c[t]++;
         if (MJ.shanten(c, m) === -1) {
-          var r = MJ.scoreHand({ hand: toList(c), melds: st.melds[0], winTile: t, selfDraw: false, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: unseen[t] === 1, haitei: st.wallLeft <= 0 });
+          var r = MJ.scoreHand({ hand: toList(c), melds: st.melds[0], winTile: t, selfDraw: false, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: tb[t] === 3, haitei: st.wallLeft <= 0 });
           if (r) e.ron = { fan: r.fan, ok: MJ.qualifies(r.fan, isDealer), list: r.list, pay: r.fan + fl + (isDealer ? db : 0), payFromDealer: r.fan + fl + db };
         }
         c[t]--;
@@ -738,7 +748,7 @@ var AI = (function () {
       return row;
     });
   }
-  return { advise: advise, directions: directions, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
+  return { tableCounts: tableCounts, advise: advise, directions: directions, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
     claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, afterClaim: afterClaim, winProb: winProb, gameParams: gameParams };
 })();
 if (typeof module !== 'undefined') module.exports = AI;

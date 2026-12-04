@@ -398,12 +398,40 @@
   }
 
   // ---------- 簡單模式的建議：大字大牌，一眼看得到 ----------
-  var CLAIMQ = null, LASTD = null; // CLAIMQ：遊戲正在問要不要吃碰（手牌變暗，亮著的是要用到的牌）；LASTD：剛剛誰打了什麼
+  var CLAIMQ = null, LASTD = null, SELFQ = null, MISLOG = {}; // CLAIMQ：遊戲正在問要不要吃碰（手牌變暗，亮著的是要用到的牌）；LASTD：剛剛誰打了什麼
   function seatDecision(r, s) { return s === 3 ? r.up : r.other; }
+  // 能不能胡：遊戲有跳出按鈕時聽遊戲的（遊戲算番一定對）；沒有時才用小助手自己算的
+  function gameAsking(t) { return CLAIMQ && CLAIMQ.t === t && Date.now() - CLAIMQ.at < 15000 ? CLAIMQ : null; }
+  function ronOK(r) { var q = gameAsking(r.tile); return q ? !!q.opts.win : !!(r.ron && r.ron.ok); }
+  function tsumoOK(r) { if (stream && lastRec && lastRec.ok) return !!(SELFQ && SELFQ.win); return !!(r.tsumo && r.tsumo.ok); }
+  // 小助手算的跟遊戲不一樣：寫進牌局紀錄（附手牌、番種），方便回頭查是哪個番算錯
+  function handDesc() {
+    return '手牌 ' + S.hand.slice().sort(function (a, b) { return a - b; }).map(MJ.tname).join('') + (S.drawn != null ? '＋摸 ' + MJ.tname(S.drawn) : '') +
+      (S.melds[0].length ? '、吃碰 ' + S.melds[0].map(function (x) { return AI.meldTiles(x).map(MJ.tname).join(''); }).join(' ') : '') +
+      '、門風 ' + WINDS[S.seatWind] + '、圈風 ' + WINDS[S.roundWind] + '、莊家 ' + SEATS[S.dealer] + '、花 ' + (S.flowers[0] || 0);
+  }
+  function fanDesc(list) { return list ? list.map(function (x) { return x[0] + ' ' + x[1] + (x[2] > 1 ? '×' + x[2] : ''); }).join('、') : ''; }
+  function checkRonMismatch(r) {
+    var q = gameAsking(r.tile); if (!q) return;
+    var key = 'r' + q.at + '|' + r.tile; if (MISLOG[key]) return;
+    var ours = !!(r.ron && r.ron.ok), game = !!q.opts.win;
+    if (ours === game) return;
+    MISLOG[key] = 1;
+    addLog('⚠ 番數跟遊戲對不上：' + SEATS[q.s] + '打 ' + MJ.tname(r.tile) + '，遊戲' + (game ? '可以胡' : '不給胡') + '；小助手算' + (r.ron ? ' ' + r.ron.fan + ' 番（' + fanDesc(r.ron.list) + '）' : '這張胡不了') + '。' + handDesc());
+  }
+  function checkTsumoMismatch(r) {
+    if (!(stream && lastRec && lastRec.ok) || !SELFQ) return;
+    var key = 't' + SELFQ.at; if (MISLOG[key]) return;
+    var ours = !!(r.tsumo && r.tsumo.ok), game = !!SELFQ.win;
+    if (ours === game || (!game && !r.tsumo)) return; // 遊戲只問槓、我們也沒胡：正常
+    MISLOG[key] = 1;
+    addLog('⚠ 番數跟遊戲對不上：自摸 ' + MJ.tname(S.drawn) + '，遊戲' + (game ? '可以胡' : '不給胡') + '；小助手算' + (r.tsumo ? ' ' + r.tsumo.fan + ' 番（' + fanDesc(r.tsumo.detail && r.tsumo.detail.list) + '）' : '手牌沒有胡') + '。' + handDesc());
+  }
   function bannerFor(r, seat) { // seat：誰打的（不知道時給 null）
     var t = tileHTML(r.tile, 'big');
     var who = seat == null || seat < 0 ? '別人打' : SEATS[seat] + '打';
-    if (r.ron && r.ron.ok) return '<div class="banner ron">' + who + ' ' + t + '<span class="bw">胡！</span><span class="bs">' + r.ron.fan + ' 番</span></div>';
+    checkRonMismatch(r);
+    if (ronOK(r)) return '<div class="banner ron">' + who + ' ' + t + '<span class="bw">胡！</span><span class="bs">' + (r.ron && r.ron.ok ? r.ron.fan + ' 番' : '遊戲說可以胡') + '</span></div>';
     var d = seat == null || seat < 0 ? r.other : seatDecision(r, seat); // 不知道誰打的、或不是上家打的：只能碰槓
     if (!r.pass && r.opts.some(function (x) { return !x.skip; })) return '<div class="banner wait">' + who + ' ' + t + '<span class="bs">還在算…</span></div>';
     if (d.action === 'pass') return '<div class="banner no">' + who + ' ' + t + '<span class="bw">過</span><span class="bs">' + (d.why === 'safe' ? '有人很可能聽了，先不叫' : '叫了也沒有更快') + '</span></div>';
@@ -431,6 +459,7 @@
       if (res.length) return res;
     }
     // 沒看到遊戲在問（例如讀不到變暗）：剛有人打了一張，而且我真的能叫（上家打的才能吃；下家、對家打的只能碰、槓、胡）
+    if (stream) return res; // 分享畫面時只在遊戲真的在問的時候給吃碰建議（不然會提到已經過去的牌）
     if (LASTD && Date.now() - LASTD.at < 6000) rows.forEach(function (r) {
       if (r.tile !== LASTD.t) return;
       var can = (r.ron && r.ron.ok) || r.opts.some(function (o) { return LASTD.s === 3 || o.kind !== 'chi'; });
@@ -468,13 +497,13 @@
   }
   function voiceDiscard(r) {
     var top = r.rows[0], pre = '';
-    if (r.tsumo && r.tsumo.ok) { speak('自摸！', 'd|' + handKeyOf(S) + '|tsumo'); return; }
+    if (tsumoOK(r)) { speak('自摸！', SELFQ ? 'tsumo|' + SELFQ.at : 'd|' + handKeyOf(S) + '|tsumo'); return; }
     if (top.why === 'safe' && r.danger) { var s2 = 1; for (var q = 2; q <= 3; q++) if (r.danger.opp[q].tenpai > r.danger.opp[s2].tenpai) s2 = q; pre = '小心' + SEATS[s2] + '，'; }
     speak(pre + '打' + sayTile(top.tile), 'd|' + handKeyOf(S) + '|' + top.tile);
   }
   function voiceClaim(f) {
     var r = f.r, seat = f.seat, key = 'c|' + (CLAIMQ ? CLAIMQ.at : '') + '|' + r.tile;
-    if (r.ron && r.ron.ok) { speak('胡！', key); return; }
+    if (ronOK(r)) { speak('胡！', key); return; }
     if (!r.pass && r.opts.some(function (x) { return !x.skip; })) return; // 還在算
     var d = seat == null || seat < 0 ? r.other : seatDecision(r, seat);
     if (d.action === 'pass') { speak('過', key); return; }
@@ -483,7 +512,10 @@
   }
   function renderSimpleAdvice() {
     var sb = $('#sAdvice'); if (!sb) return;
-    var h = '', warn = handUnsure ? '<div class="sWarn">⚠ 手牌有 ' + handUnsure + ' 張讀不太準（橘框），建議可能不對：點一下那張告訴我</div>' : '';
+    var h = '', warn0 = '';
+    // 遊戲已經跳出自摸的「糊」：不管建議算好沒，先說可以自摸
+    if (stream && SELFQ && SELFQ.win && !(ADV.mode === 'discard' && ADV.r && ADV.st && handKeyOf(ADV.st) === handKeyOf(S))) { warn0 = '<div class="banner ron"><span class="bw">自摸！</span><span class="bs">遊戲說可以胡</span></div>'; speak('自摸！', 'tsumo|' + SELFQ.at); }
+    var warn = handUnsure ? '<div class="sWarn">⚠ 手牌有 ' + handUnsure + ' 張讀不太準（橘框），建議可能不對：點一下那張告訴我</div>' : '';
     if (ADV.mode === 'discard') {
       var r = ADV.r;
       // 手牌已經變了（剛摸了別張、讀牌剛更新）：舊的建議不要顯示，等新的算好
@@ -494,7 +526,9 @@
       else if (!r) h = '<div class="dMain"><span class="dLab">算一下…</span></div>';
       else {
         var top = r.rows[0];
-        if (r.tsumo && r.tsumo.ok) h += '<div class="banner ron"><span class="bw">自摸！</span><span class="bs">' + r.tsumo.fan + ' 番＋花 ' + (S.flowers[0] || 0) + '</span></div>';
+        checkTsumoMismatch(r);
+        if (tsumoOK(r)) h += '<div class="banner ron"><span class="bw">自摸！</span><span class="bs">' + (r.tsumo && r.tsumo.ok ? r.tsumo.fan + ' 番＋花 ' + (S.flowers[0] || 0) : '遊戲說可以胡') + '</span></div>';
+        else if (r.tsumo && r.tsumo.ok && SELFQ) h += '<div class="sWarn">小助手算 ' + r.tsumo.fan + ' 番，但遊戲沒有給胡（已記進牌局紀錄）</div>';
         voiceDiscard(r);
         h += '<div class="dMain"><span class="dLab">打</span>' + tileHTML(top.tile, 'huge') + '<span class="dSub">' + whyText(r).replace('・', '<br>') + '<br>胡率 ' + pct(top.pWin) + '・放槍 ' + pct(top.pDeal) + '</span></div>';
         var alt = r.rows.slice(1, 3).filter(function (x) { return x.close; });
@@ -509,7 +543,7 @@
       if (CLAIMQ && Date.now() - CLAIMQ.at < 15000 && foc.length) voiceClaim(foc[0]); // 只在遊戲問的時候念
       if (!h) h = '<div class="muted">等別人打牌…（輪到你打牌、或可以吃碰胡的時候才會出建議）</div>';
     } else h = '<div class="muted">' + (ADV.msg || '等你摸牌…') + '</div>';
-    sb.innerHTML = warn + h;
+    sb.innerHTML = warn0 + warn + h;
     markRecTile();
   }
   function markRecTile() { // 手牌那排把建議打的那張框起來
@@ -563,7 +597,7 @@
   var lastRec = null, recFrame = 0, LASTP = [null, null, null, null]; // LASTP：每家剛剛放大顯示打出的那張
   var ST = {}; // 連續幾張畫面讀到一樣的東西
   function stable(name, key) { var o = ST[name]; if (o && o.k === key) o.n++; else ST[name] = o = { k: key, n: 1 }; return o.n; }
-  var pendingDealer = true, dealerSeen = false, prevDealer = null, streakPending = false, noBadgeN = 0, wallSeen = false;
+  var firstTurn = null, pendingDealer = true, dealerSeen = false, prevDealer = null, streakPending = false, noBadgeN = 0, wallSeen = false;
 
   // 你教過的牌（存成 VISION 的範本）
   function b64q(f) { var mx = 0, i; for (i = 0; i < f.length; i++) mx = Math.max(mx, Math.abs(f[i])); var s = ''; for (i = 0; i < f.length; i++) { var v = Math.round(f[i] / (mx || 1) * 127); s += String.fromCharCode(v < 0 ? v + 256 : v); } return btoa(s); }
@@ -699,7 +733,7 @@
     if (hadPlay && rivN === 0 && wall != null && wall > S.wallLeft + 6 && stable('newhand', 1) >= 2) {
       handEndSummary();
       RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; OVR = newOvr();
-      prevDealer = dealerSeen ? S.dealer : null; dealerSeen = false; streakPending = prevDealer != null; noBadgeN = 0;
+      prevDealer = dealerSeen ? S.dealer : null; dealerSeen = false; firstTurn = null; streakPending = prevDealer != null; noBadgeN = 0;
       ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims;
       pendingDealer = true; addLog('—— 新的一局 ——');
     } else if (!(rivN === 0 && hadPlay)) stable('newhand', 0);
@@ -713,9 +747,14 @@
       var light = rec.hand.filter(function (c, i) { return br[i] >= mx * 0.93; }).map(lab);
       CLAIMQ = { light: light, at: oldQ && oldQ.t === rec.popup.l && oldQ.s === rec.popup.p ? oldQ.at : Date.now(), t: rec.popup.l, s: rec.popup.p, opts: rec.prompt }; // 同一次詢問：時間不變（語音只念一次）
     }
+    // 輪到我時遊戲跳出的按鈕（自摸的「糊」、暗槓、加槓）
+    var oldS = SELFQ; SELFQ = null;
+    if (rec.prompt && !CLAIMQ && (rec.turn === 0 || rec.drawn)) SELFQ = { win: !!rec.prompt.win, kong: !!rec.prompt.kong, at: oldS ? oldS.at : Date.now() };
+    var selfChanged = !!oldS !== !!SELFQ || (oldS && SELFQ && oldS.win !== SELFQ.win);
     // 手牌、摸牌、自己的吃碰
     var hc = rec.hand, dc = rec.drawn, hLow = hc.filter(function (c) { return c.low; }).length + (dc && dc.low ? 1 : 0);
-    var my = rec.melds0.map(ownMeld), myOK = my.every(function (m) { return m; });
+    // 自己的吃碰：讀不清的那組沿用之前的（你改過的優先）
+    var my = rec.melds0.map(function (g, j) { var o = S.melds[0][j]; return OVR.m[0][j] || ownMeld(g) || (o && o.tile != null ? o : null); }), myOK = my.every(function (m) { return m; });
     var n = hc.length + (dc ? 1 : 0) + 3 * my.length;
     if (!CLAIMQ && hc.length && !rec.revealed) {
       var hkey = hc.map(lab).join(',') + '|' + lab(dc) + '|' + JSON.stringify(my);
@@ -723,7 +762,7 @@
       if (!quiet || ((n === 13 || n === 14) && myOK && (hLow === 0 || hs >= 2))) {
         ns.hand = hc.map(lab).filter(function (x) { return x != null; });
         ns.drawn = dc ? lab(dc) : null;
-        var my2 = my.map(function (m, j) { return OVR.m[0][j] || m; }).filter(function (m) { return m; });
+        var my2 = my.filter(function (m) { return m; });
         if (OVR.mfix[0]) my2 = OVR.mfix[0].list.concat(my2.slice(OVR.mfix[0].readLen));
         ns.melds[0] = my2; lastMy = rec.melds0;
         lastHand = hc; lastDrawn = dc; handUnsure = hLow;
@@ -772,8 +811,14 @@
     // 門風：羅盤中間你這邊（下方）的字
     if (rec.seat && stable('seat', rec.seat.l) >= (quiet ? 2 : 1)) ns.seatWind = rec.seat.l - 27;
     // 莊家：頭像上的「莊」；三家都沒有就是我
-    if (rec.dealer != null) { noBadgeN = 0; if (stable('dealer', rec.dealer) >= (quiet ? 2 : 1)) setDealer(ns, rec.dealer, '「莊」字'); }
-    else if (hc.length >= 4 && ++noBadgeN >= (quiet ? 4 : 1)) setDealer(ns, 0, '三家都沒有「莊」字');
+    // 一局之內莊家不會變：確定了就不輕易改（要連續很多張畫面都看到別家有「莊」才改）
+    if (rivN === 0 && rec.turn != null && firstTurn == null) firstTurn = rec.turn; // 一局開始第一個打牌的就是莊家
+    if (rec.dealer != null) {
+      noBadgeN = 0; var dsn = stable('dealer', rec.dealer);
+      if (!quiet || rec.dealer === S.dealer || (!dealerSeen && dsn >= 2) || dsn >= 12) setDealer(ns, rec.dealer, '「莊」字');
+    } else if (hc.length >= 4 && !dealerSeen && ++noBadgeN >= (quiet ? 6 : 1)) {
+      if (firstTurn != null) setDealer(ns, firstTurn, '這局第一個打牌'); else setDealer(ns, 0, '三家都沒有「莊」字');
+    }
     if (streakPending && dealerSeen) {
       ns.streak = ns.dealer === prevDealer ? Math.min(9, S.streak + 1) : 0;
       streakPending = false;
@@ -792,7 +837,7 @@
     if (!quiet || curPage === 'pRead') $('#recNote').textContent = '辨識完成' + (lows ? '：有 ' + lows + ' 張不確定（橘框）' : '') + '　' + new Date().toLocaleTimeString();
     if (curPage === 'pRead') drawView();
     if (before !== after || !quiet) { renderState(); if ($('#autoAnalyze').checked) scheduleAnalyze(); }
-    if (hadQ !== !!CLAIMQ || (LASTD && Date.now() - LASTD.at < 2500)) renderSimpleAdvice();
+    if (hadQ !== !!CLAIMQ || selfChanged || (LASTD && Date.now() - LASTD.at < 2500)) renderSimpleAdvice();
     return rec;
   }
   function setDealer(ns, d, why) {
@@ -989,7 +1034,7 @@
   if ($('#rotSel')) $('#rotSel').onchange = function () { if (stream) { chooseRotation(); simpleStatus(); } };
   if ($('#sVoice')) { $('#sVoice').checked = VOICE.on; $('#sVoice').onchange = function () { setVoice(this.checked); }; }
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
-  function resetGame() { CLAIMQ = null; LASTD = null; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
+  function resetGame() { CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
 
   // 給自動測試用
   window.MJDEBUG = {

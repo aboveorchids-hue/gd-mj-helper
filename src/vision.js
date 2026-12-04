@@ -226,17 +226,27 @@ var VISION = (function () {
     var b = tileCell(['H', s[1], s[2] - 2, 1415, 146, 215]);
     return b.s > a.s ? b : a;
   }
+  // 一塊區域亮度的第 80 百分位（牌面白底的亮度，不受符號顏色影響）
+  function lev80(x, y, w, h) {
+    var v = [], d = IMG.d;
+    for (var yy = 0; yy < 8; yy++) for (var xx = 0; xx < 12; xx++) { var i = at(px(x + w * (xx + 0.5) / 12), py(y + h * (yy + 0.5) / 8)); v.push((d[i] + d[i + 1] + d[i + 2]) / 3); }
+    v.sort(function (a, b) { return a - b; }); return v[Math.floor(v.length * 0.8)];
+  }
+  // 手牌那一排的某個位置是什麼：自己的吃碰（白牌面、下面灰色側邊）、手牌（下面也是牌面）、暗槓的牌背（金色）、空的
+  function rowClass(x, w) {
+    var face = lev80(x + w * 0.18, 1440, w * 0.64, 120), bot = lev80(x + w * 0.2, 1600, w * 0.6, 18);
+    var c = meanRGB(x + w * 0.2, 1450, w * 0.6, 100);
+    if (c[0] > 150 && c[2] < 120 && c[0] - c[2] > 60 && c[0] - c[1] < 90) return 'gold';
+    if (face >= 200 && bot < 0.8 * face) return 'meld';
+    if (face >= 100 && bot >= 0.85 * face) return 'hand';
+    return 'empty';
+  }
   function readHand(out) {
-    // 自己的吃碰：牌面下方是灰色側邊（手牌那裡還是白色牌面）
+    // 自己的吃碰：三張都是「白牌面＋灰色側邊」；暗槓：牌背金色、中間上面疊一張牌面
     var groups = [];
     for (var g = 0; g < 4; g++) {
-      var faces = 0, gold = 0, cells = [];
-      for (var q = 0; q < 3; q++) {
-        var s = SLK['m0_' + g + '_' + q], face = whiteFrac(s[2] + 20, s[3] + 20, s[4] - 40, s[5] - 50, 110), below = whiteFrac(s[2] + 30, 1606, s[4] - 60, 12, 168);
-        var c = meanRGB(s[2] + 20, s[3] + 40, s[4] - 40, 60);
-        if (face > 0.45 && below < 0.3) faces++;
-        else if (c[0] > 170 && c[1] > 120 && c[2] < 110 && c[0] - c[2] > 80) gold++;
-      }
+      var cls = [0, 1, 2].map(function (q) { var s = SLK['m0_' + g + '_' + q]; return rowClass(s[2], s[4]); });
+      var faces = cls.filter(function (c) { return c === 'meld'; }).length, gold = cls.filter(function (c) { return c === 'gold'; }).length, cells = [], q;
       var topS = SLK['m0top_' + g], topOcc = whiteFrac(topS[2] + 20, topS[3] + 15, topS[4] - 40, 50, 150) > 0.5;
       if (faces === 3) {
         for (q = 0; q < 3; q++) cells.push(tileCell(SLK['m0_' + g + '_' + q]));
@@ -251,12 +261,15 @@ var VISION = (function () {
     var startX = groups.length ? SLK['m0_' + (groups.length - 1) + '_2'][2] + 131 : 0;
     for (var k = 0; k < 13; k++) {
       var s2 = SLK['hand' + k]; if (s2[2] < startX - 5) continue;
-      var occ = whiteFrac(s2[2] + 20, s2[3] + 40, s2[4] - 40, s2[5] - 60, 110);
-      if (occ > 0.35) { var cc = handCell(s2); cc.br = meanRGB(s2[2] + 20, s2[3] + 30, s2[4] - 40, s2[5] - 60); hand.push(cc); }
+      var face = lev80(s2[2] + 25, s2[3] + 15, s2[4] - 50, 130);
+      if (face >= 100 && rowClass(s2[2], s2[4]) !== 'meld') { var cc = handCell(s2); cc.br = meanRGB(s2[2] + 20, s2[3] + 30, s2[4] - 40, s2[5] - 60); hand.push(cc); }
     }
     out.hand = hand;
     var ds = SLK.drawn;
     out.drawn = whiteFrac(ds[2] + 20, ds[3] + 40, ds[4] - 40, ds[5] - 60, 110) > 0.35 ? handCell(ds) : null;
+    // 張數對不上（吃碰後的動畫、讀錯）：標出來，讀牌那邊先不採用
+    var n = hand.length + (out.drawn ? 1 : 0) + 3 * groups.length;
+    out.handCountOK = n === 13 || n === 14;
   }
   // 牌河：照打出去的順序
   var RIVER = {
