@@ -340,14 +340,14 @@
   }
   function renderClaimTable() { // 進階頁的完整表
     var c = ADV.claim; if (!c || !c.rows) return;
-    var h = '<p><b>等別人打牌：每張牌被打出來時要不要叫</b>（' + (c.ms ? (c.ms / 1000).toFixed(1) + ' 秒' : '') + '）</p><table class="adv"><tr><th>牌</th><th>上家打</th><th>下家／對家打</th><th>不叫的分數</th><th>叫了最好的打法</th></tr>';
+    var h = '<p><b>等別人打牌：每張牌被打出來時要不要叫</b>（' + (c.ms ? (c.ms / 1000).toFixed(1) + ' 秒' : '') + '）</p><table class="adv"><tr><th>牌</th><th>上家打</th><th>下家／對家打</th><th>不叫</th><th>叫了最好的打法</th></tr>';
     c.rows.forEach(function (r) {
       var cell = function (d) { return (d.action === 'pass' ? '過' : ACT[d.action] + (d.best && d.best.discard != null ? ' → 打 ' + MJ.tname(d.best.discard) : '')) + (d.close ? ' ≈' : ''); };
       var ron = r.ron ? (r.ron.ok ? '<b>胡</b> ' + r.ron.fan + ' 番' : '胡不了（' + r.ron.fan + ' 番不夠 3 番）') : '';
-      h += '<tr><td>' + tileHTML(r.tile, 'smt') + '</td><td>' + (ron || cell(r.up)) + '</td><td>' + (ron || cell(r.other)) + '</td><td>' + (r.pass ? r.pass.score.toFixed(2) : '—') + '</td><td>' +
-        (r.up.best ? ACT[r.up.best.kind] + ' ' + r.up.best.score.toFixed(2) + '（胡率 ' + pct(r.up.best.pWin || 0) + '）' : '—') + '</td></tr>';
+      h += '<tr><td>' + tileHTML(r.tile, 'smt') + '</td><td>' + (ron || cell(r.up)) + '</td><td>' + (ron || cell(r.other)) + '</td><td>' + (r.pass ? r.pass.vs + ' 向聽・進張 ' + Math.round(r.pass.uke) : '—') + '</td><td>' +
+        (r.up.best && r.up.best.vs != null ? ACT[r.up.best.kind] + '：' + r.up.best.vs + ' 向聽・進張 ' + Math.round(r.up.best.uke) : '—') + '</td></tr>';
     });
-    $('#advice').innerHTML = h + '</table><p class="muted">分數＝進攻值 − 防守權重 × 風險；不叫的話下一巡也要打一張，用「打了不會變慢的牌裡最安全那張」估風險。≈ 表示兩邊差不多。</p>';
+    $('#advice').innerHTML = h + '</table><p class="muted">最快過三番：叫了之後（再打最好的一張）有效向聽變少才叫；槓不會變慢就槓。向聽、進張都是「離能胡三番以上的聽牌」算的。</p>';
   }
 
   function pct(x) { return (x * 100).toFixed(x < 0.1 ? 1 : 0) + '%'; }
@@ -362,16 +362,16 @@
     }
     STICK = { key: key, tile: rows[0] ? rows[0].tile : null };
   }
-  function whyText(r) { // 這次為什麼這樣打
-    var top = r.rows[0], sh = top.shanten === 0 ? '打了就聽牌（等 ' + top.uke + ' 張）' : top.shanten < 0 ? '' : '打了 ' + top.shanten + ' 向聽、進張 ' + top.uke + ' 張';
+  function whyText(r) { // 這次為什麼這樣打（最快過三番）
+    var top = r.rows[0], u = Math.round(top.uke), f = Math.round(top.fan * 10) / 10;
+    var sh = top.vs === 0 ? '打了就聽牌，能胡三番以上的有 ' + u + ' 張' : '打了 ' + top.vs + ' 向聽，有效進張 ' + u + ' 張';
     if (top.why === 'safe') {
       var s = 1; for (var q = 2; q <= 3; q++) if (r.danger.opp[q].tenpai > r.danger.opp[s].tenpai) s = q;
-      return '防守：' + SEATS[s] + '可能聽牌了（約 ' + pct(r.danger.opp[s].tenpai) + '），先打安全一點的・' + sh;
+      var bv = Math.min.apply(null, r.rows.map(function (x) { return x.vs; }));
+      return '防守：' + SEATS[s] + '很可能聽牌了（約 ' + pct(r.danger.opp[s].tenpai) + '），你最快也還差 ' + bv + ' 向聽，先打安全的・' + sh;
     }
-    var exact = top.dir === '聽牌' || top.dir === '一向聽';
-    var dir = !top.dir || top.dir === '—' ? '' : exact ? '照實際番數算，胡了約 ' + top.dirFan + ' 番' : top.dir + '（約 ' + top.dirFan + ' 番）';
-    if (top.why === 'dir') return (exact ? '番數比較高：' + dir + '，值得慢一點' : '做' + dir + '：照這個方向打，值得慢一點') + '・' + sh;
-    return '最快：' + sh + (dir ? '・' + (exact ? dir : '方向 ' + dir) : '');
+    var tg = top.vs === 0 ? '胡了約 ' + f + ' 番' : top.dir === '一向聽' || top.dir === '換聽湊番' ? '聽牌後約 ' + f + ' 番' : '目標 ' + top.dir + '（約 ' + f + ' 番）';
+    return '最快過三番：' + sh + '・' + tg + (top.fanTie ? '・一樣快，選番數高的' : '');
   }
   function showAdvice(r, cores, ms) {
     if (r.error) { $('#advice').innerHTML = '<p class="warn">' + r.error + '</p>'; ADV.mode = 'none'; ADV.msg = r.error; renderSimpleAdvice(); return; }
@@ -383,16 +383,16 @@
     stickTop(r);
     var top = r.rows[0];
     h += '<div class="big">建議打：' + tileHTML(top.tile, 'hl') + '<span class="sub">' + whyText(r) + '</span></div>';
-    h += '<table class="adv"><tr><th>打</th><th>打完向聽</th><th>進張</th><th>聽牌後等幾張</th><th>胡牌機率（估）</th><th>方向</th><th>進攻值</th><th>放槍率</th><th>風險</th><th>分數</th></tr>';
+    h += '<table class="adv"><tr><th>打</th><th>有效向聽</th><th>有效進張</th><th>目標</th><th>約幾番</th><th>胡牌機率（估）</th><th>放槍率</th></tr>';
     r.rows.forEach(function (x, i) {
-      h += '<tr class="' + (i === 0 ? 'best' : '') + '"><td>' + tileHTML(x.tile, 'smt') + '</td><td>' + x.shanten + '</td><td title="' + x.ukeTiles.map(MJ.tname).join(' ') + '">' + x.uke + '</td><td>' + (x.shanten <= 1 ? x.wait.toFixed(1) : '—') + '</td><td>' + pct(x.pWin) + '</td><td>' + (x.dir || '—') + (x.dirFan ? ' ' + x.dirFan + '番' : '') + '</td><td>' + x.ev.toFixed(2) + '</td><td class="' + (x.pDeal > 0.08 ? 'warn' : '') + '">' + pct(x.pDeal) + '</td><td>' + x.risk.toFixed(2) + '</td><td><b>' + x.score.toFixed(2) + '</b>' + (x.close ? ' <span class="mini">≈</span>' : '') + '</td></tr>';
+      h += '<tr class="' + (i === 0 ? 'best' : '') + '"><td>' + tileHTML(x.tile, 'smt') + '</td><td>' + x.vs + (x.stdShanten !== x.vs ? ' <span class="mini">（一般 ' + x.stdShanten + '）</span>' : '') + '</td><td title="' + x.ukeTiles.map(MJ.tname).join(' ') + '">' + (Math.round(x.uke * 10) / 10) + '</td><td>' + (x.dir || '—') + '</td><td>' + (x.fan ? Math.round(x.fan * 10) / 10 : '—') + '</td><td>' + pct(x.pWin) + '</td><td class="' + (x.pDeal > 0.08 ? 'warn' : '') + '">' + pct(x.pDeal) + '</td></tr>';
     });
     h += '</table><div class="opp">';
     for (var s = 1; s <= 3; s++) {
       var o = r.danger.opp[s];
       h += '<span>' + SEATS[s] + '：聽牌機率 ' + pct(o.tenpai) + '・估 ' + o.fan + ' 番' + (o.tendency.focus != null ? '・疑似做' + ['萬', '筒', '索'][o.tendency.focus] + '子' : '') + '</span>';
     }
-    h += '</div><p class="muted">打法分兩段：離聽牌還遠時照方向估——每種靠打牌能做的牌型（平和、斷么、混一色、清一色、碰碰和、七對、三色、花龍、清龍、字牌刻子、么九、全大中小…約 40 種）各算「還差幾步、進張、牌摸完前做得出來的機率、值幾番」，取最划算的方向；一向聽、聽牌時直接算「會胡哪幾張、胡了實際幾番」（邊張、單釣、和絕張、自摸這些都算進去，不夠 3 番的不算）。同一手牌算出來一定一樣。有人可能聽牌時（聽牌機率超過 25%）才開始扣放槍風險，越可能聽牌扣越多。分數＝進攻值 − ' + S.riskWeight.toFixed(1) + ' × 風險。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多。</p>';
+    h += '</div><p class="muted">打法：最快過三番。每張牌打掉後，算「離一副能胡三番以上的聽牌還差幾步」（有效向聽）和「摸到哪些牌會變快」（有效進張）。一向聽、聽牌時每種摸牌、打牌、胡牌都實際算番，不到三番的不算；更遠的時候看三番以上、跟吃碰合得來的牌型（門清、斷么、平和、風刻、碰碰和、混一色…）哪個最快。先比有效向聽，再比有效進張，一樣快才選番數高的。只有很危險時（有人聽牌機率 60% 以上、你還差兩步以上）才改打最安全的。吃碰也一樣：叫了變快才叫。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多快。</p>';
     $('#advice').innerHTML = h;
     ADV.mode = 'discard'; ADV.r = r; renderSimpleAdvice();
   }
@@ -406,10 +406,10 @@
     if (r.ron && r.ron.ok) return '<div class="banner ron">' + who + ' ' + t + '<span class="bw">胡！</span><span class="bs">' + r.ron.fan + ' 番</span></div>';
     var d = seat == null || seat < 0 ? r.other : seatDecision(r, seat); // 不知道誰打的、或不是上家打的：只能碰槓
     if (!r.pass && r.opts.some(function (x) { return !x.skip; })) return '<div class="banner wait">' + who + ' ' + t + '<span class="bs">還在算…</span></div>';
-    if (d.action === 'pass') return '<div class="banner no">' + who + ' ' + t + '<span class="bw">過</span><span class="bs">' + (d.best && d.close ? '（' + ACT[d.best.kind] + '也可以，差不多）' : d.best ? '叫了分數比較低' : '叫了也沒變快') + '</span></div>';
+    if (d.action === 'pass') return '<div class="banner no">' + who + ' ' + t + '<span class="bw">過</span><span class="bs">' + (d.why === 'safe' ? '有人很可能聽了，先不叫' : '叫了也沒有更快') + '</span></div>';
     var b = d.best;
     return '<div class="banner go">' + who + ' ' + t + '<span class="bw">' + ACT[b.kind] + '！</span>' + (b.kind === 'chi' ? '<span class="bs">用 ' + b.use.map(function (x) { return tileHTML(x, 'mid'); }).join('') + '</span>' : '') +
-      (b.discard != null ? '<span class="bs">然後打</span>' + tileHTML(b.discard, 'big') : '') + (d.close ? '<span class="bs">（跟不叫差不多）</span>' : '') + '</div>';
+      (b.discard != null ? '<span class="bs">然後打</span>' + tileHTML(b.discard, 'big') : '') + (b.vs != null ? '<span class="bs">（' + (b.vs === 0 ? '叫了就聽牌' : '叫了 ' + b.vs + ' 向聽') + '）</span>' : '') + '</div>';
   }
   function focusRows(rows) { // 遊戲正在問的那張；不然就是剛剛別人打的那張
     var res = [];
