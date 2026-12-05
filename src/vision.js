@@ -120,28 +120,31 @@ var VISION = (function () {
   }
   // 讀一格：先在原位比，不夠像再上下左右挪一點找
   var SHIFT = { H: [0.06, 0.08], M: [0.05, 0.05], R0: [0.06, 0.06], R: [0.06, 0.06], B: [0.05, 0.05], L: [0.06, 0.1], Rt: [0.06, 0.1], T: [0.07, 0.07] };
+  // 自己的吃碰用手牌的範本比（牌面跟手牌一樣，只是比較矮）：框往上多拿一點、下面少拿一點
+  var SUBM = [0, -0.05, 1, 0.9];
   function readSlot(s, opt) {
-    var v = s[0], x = s[2], y = s[3], w = s[4], h = s[5], rot = ROT[v], rowFrom = opt && opt.rowFrom;
-    var f = feat(x, y, w, h, rot), m = match(v, f, rowFrom), best = m, bf = f, bdx = 0, bdy = 0;
+    var v0 = s[0], x = s[2], y = s[3], w = s[4], h = s[5], rot = ROT[v0], rowFrom = opt && opt.rowFrom;
+    var v = v0 === 'M' ? 'H' : v0, sub = v0 === 'M' ? SUBM : null;
+    var f = feat(x, y, w, h, rot, sub), m = match(v, f, rowFrom), best = m, bf = f, bdx = 0, bdy = 0;
     if (m.s < 0.86) {
-      var sx = SHIFT[v][0] * w, sy = SHIFT[v][1] * h;
+      var sx = SHIFT[v0][0] * w, sy = SHIFT[v0][1] * h;
       for (var a = -2; a <= 2; a++) for (var b = -2; b <= 2; b++) {
         if (!a && !b) continue;
-        var f2 = feat(x + a * sx / 2, y + b * sy / 2, w, h, rot), m2 = match(v, f2, rowFrom);
+        var f2 = feat(x + a * sx / 2, y + b * sy / 2, w, h, rot, sub), m2 = match(v, f2, rowFrom);
         if (m2.s > best.s) { best = m2; bf = f2; bdx = a; bdy = b; }
       }
     }
     // 萬子：下面的「萬」都一樣，只比上半部的數字
     if (best.l >= 0 && best.l < 9 && !rowFrom) {
-      var cand = Object.keys(best.all).map(Number).filter(function (l) { return l < 9 && best.all[l] > best.s - 0.12; });
+      var cand = Object.keys(best.all).map(Number).filter(function (l) { return l < 9 && best.all[l] > best.s - 0.15; });
       if (cand.length > 1) {
         var fine = match(v, bf, 0, v === 'L' || v === 'Rt' ? 12 : 11, function (l) { return cand.indexOf(l) >= 0; });
-        best = { l: fine.l, s: best.all[fine.l], s2: best.s2, all: best.all, fine: fine.s, fine2: fine.s2 };
+        best = { l: fine.l, s: best.all[fine.l], s2: best.s2, all: best.all, fine: fine.s, fine2: fine.s2, fineAll: fine.all };
         best.s2 = Math.max.apply(null, Object.keys(best.all).filter(function (l) { return +l !== fine.l; }).map(function (l) { return best.all[l]; }));
         best.fm = fine.s - fine.s2;
       }
     }
-    best.f = bf; best.dx = bdx; best.dy = bdy;
+    best.f = bf; best.dx = bdx; best.dy = bdy; best.tv = v;
     return best;
   }
 
@@ -209,7 +212,7 @@ var VISION = (function () {
   function slotOcc(s, lo) { return whiteFrac(s[2] + s[4] * 0.1, s[3] + s[5] * 0.1, s[4] * 0.8, s[5] * 0.8, lo); }
   function tileCell(s, opt) {
     var r = readSlot(s, opt);
-    return { l: r.l, s: r.s, s2: r.s2, low: r.s < 0.62 || (r.fm != null ? r.fm < 0.06 : r.s - r.s2 < 0.04), all: r.all, f: r.f, v: s[0], key: s[1], x: s[2] + r.dx * SHIFT[s[0]][0] * s[4] / 2, y: s[3] + r.dy * SHIFT[s[0]][1] * s[5] / 2, w: s[4], h: s[5] };
+    return { l: r.l, s: r.s, s2: r.s2, low: r.s < 0.62 || (r.fm != null ? r.fm < 0.06 : r.s - r.s2 < 0.04), all: r.all, fineAll: r.fineAll, f: r.f, v: r.tv, key: s[1], x: s[2] + r.dx * SHIFT[s[0]][0] * s[4] / 2, y: s[3] + r.dy * SHIFT[s[0]][1] * s[5] / 2, w: s[4], h: s[5] };
   }
   function markerOn(s) { // 最新打出的那張上面的紅色箭頭
     var x0 = s[2] + s[4] * 0.2, y0 = s[3] - s[5] * 0.25, n = 0, m = 0, d = IMG.d;
@@ -236,7 +239,8 @@ var VISION = (function () {
   function rowClass(x, w) {
     var face = lev80(x + w * 0.18, 1440, w * 0.64, 120), bot = lev80(x + w * 0.2, 1600, w * 0.6, 18);
     var c = meanRGB(x + w * 0.2, 1450, w * 0.6, 100);
-    if (c[0] > 150 && c[2] < 120 && c[0] - c[2] > 60 && c[0] - c[1] < 90) return 'gold';
+    if (c[0] > 150 && c[2] < 120 && c[0] - c[2] > 60 && c[0] - c[1] < 90) return 'gold'; // 牌背：金色
+    if (c[2] > 160 && c[2] - c[0] > 60 && c[2] - c[1] > 10) return 'gold'; // 牌背：藍色
     if (face >= 200 && bot < 0.8 * face) return 'meld';
     if (face >= 100 && bot >= 0.85 * face) return 'hand';
     return 'empty';
@@ -429,11 +433,11 @@ var VISION = (function () {
     IMG = img;
     var out = { ok: false };
     var sc = G.ok && !(opt && opt.recal) ? geoScore(G) : 0;
-    if (sc < 0.67) {
+    if (sc < 0.6) {
       var g = calibrate();
       if (g) {
         var sg = geoScore(g), kg = G; G = g; var sure = readWall() != null || readRound() != null; G = kg;
-        if (sg >= 0.67 && sure && sg > sc) { G = g; sc = sg; } // 新找到的位置：要看得到羅盤的牌數或紅色那格才算
+        if (sg >= 0.6 && sure && sg > sc) { G = g; sc = sg; } // 新找到的位置：要看得到羅盤的牌數或紅色那格才算
       }
     }
     out.score = sc;
