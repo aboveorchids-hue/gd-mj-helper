@@ -14,6 +14,8 @@ var VISION = (function () {
       n = Math.sqrt(n) || 1; for (i = 0; i < f.length; i++) f[i] /= n;
       (T[t.v] = T[t.v] || []).push({ l: LID[t.l], f: f, u: 0 });
     });
+    // 自己的吃碰：手牌範本＋吃碰專用範本
+    T.HM = (T.H || []).concat(T.MH || []);
   }
   decodeTpl();
   function addTemplate(v, l, f) { (T[v] = T[v] || []).push({ l: l, f: f, u: 1 }); }
@@ -124,7 +126,8 @@ var VISION = (function () {
   var SUBM = [0, -0.05, 1, 0.9];
   function readSlot(s, opt) {
     var v0 = s[0], x = s[2], y = s[3], w = s[4], h = s[5], rot = ROT[v0], rowFrom = opt && opt.rowFrom;
-    var v = v0 === 'M' ? 'H' : v0, sub = v0 === 'M' ? SUBM : null;
+    var hm = v0 === 'M' && s[1].indexOf('m0top') !== 0; // 槓上面那張還是用原本的吃碰範本
+    var v = hm ? 'HM' : v0, sub = hm ? SUBM : null;
     var f = feat(x, y, w, h, rot, sub), m = match(v, f, rowFrom), best = m, bf = f, bdx = 0, bdy = 0;
     if (m.s < 0.86) {
       var sx = SHIFT[v0][0] * w, sy = SHIFT[v0][1] * h;
@@ -163,9 +166,20 @@ var VISION = (function () {
     }
     // 左右邊：很多列都停在同一個位置（直的視窗邊）
     var mode = function (H) { var bk = null, bn = 0; Object.keys(H).forEach(function (k) { var n = H[k] + (H[+k - 1] || 0) + (H[+k + 1] || 0); if (n > bn) { bn = n; bk = +k; } }); return bk == null ? null : { k: bk, n: bn }; };
-    var mL = mode(Ls), mR = mode(Rs);
-    if (!mL || !mR || mL.n < 8 || mR.n < 8 || mR.k <= mL.k) return null;
-    var yy = null, L = mL.k * st, R = mR.k * st;
+    // 視窗邊＝桌面最遠到得了的地方（中間被牌、按鈕擋住的列只會比較短）
+    var ext = function (H, dir, mn) { var bk = null, bn = 0; Object.keys(H).forEach(function (k) { var n = H[k] + (H[+k - 1] || 0) + (H[+k + 1] || 0); if (n >= mn && (bk == null || dir * (+k - bk) > 0)) { bk = +k; bn = n; } }); return bk == null ? null : { k: bk, n: bn }; };
+    var pairs = [], seen = {};
+    [[ext(Ls, -1, 8), ext(Rs, 1, 8)], [mode(Ls), mode(Rs)], [ext(Ls, -1, 4), ext(Rs, 1, 4)]].forEach(function (pr) {
+      if (!pr[0] || !pr[1] || pr[0].n < 4 || pr[1].n < 4 || pr[1].k <= pr[0].k) return;
+      var key = pr[0].k + ',' + pr[1].k; if (seen[key]) return; seen[key] = 1; pairs.push([pr[0].k * st, pr[1].k * st]);
+    });
+    var bestAll = null;
+    // 同分時選比較寬的（真的視窗邊一定是最外面那個）
+    pairs.forEach(function (pr) { var r = calibLR(pr[0], pr[1], st); if (r) { r.sc += 0.05 * (pr[1] - pr[0]) / IMG.w; if (!bestAll || r.sc > bestAll.sc) bestAll = r; } });
+    return bestAll ? bestAll.g : null;
+  }
+  function calibLR(L, R, st) {
+    var w = IMG.w, h = IMG.h, y, x, yy = null;
     // 細找：在那附近的列上找精確的邊
     var refineEdge = function (x0, dir) {
       var vals = [];
@@ -195,12 +209,14 @@ var VISION = (function () {
     cands.forEach(function (oy0) {
       var oy = oy0, yc = Math.round(oy0 + 815 * s), yl = Math.round(oy0 + 660 * s);
       for (y = Math.min(h - 1, yc); y > Math.max(3, yl); y--) if (bright(y - 1) && bright(y - 2) && bright(y - 3)) { if (Math.abs(y - 751 * s - oy0) < 30 * s) oy = y - 751 * s; break; }
-      var g = { s: s, ox: ox, oy: oy, ok: true }, sc = geoScore(g);
-      var kg = G; G = g; if (readWall() != null) sc += 0.5; if (readTurn() != null) sc += 0.3; G = kg;
+      var scoreAt = function (oyy) { var g = { s: s, ox: ox, oy: oyy, ok: true }, sc = geoScore(g); var kg = G; G = g; if (readWall() != null) sc += 0.5; if (readTurn() != null) sc += 0.3; G = kg; return sc; };
+      var sc = scoreAt(oy), bo = oy;
+      for (var d = -12; d <= 12; d += 3) { if (!d) continue; var s2 = scoreAt(oy + d * s); if (s2 > sc + 0.01) { sc = s2; bo = oy + d * s; } } // 上下再挪一點找最像的
+      oy = bo; var g = { s: s, ox: ox, oy: oy, ok: true };
       if (typeof DBGCAL !== 'undefined') console.log('cand', oy0.toFixed(1), '->', oy.toFixed(1), sc.toFixed(2));
       if (!best || sc > best.sc) best = { sc: sc, g: g };
     });
-    return best ? best.g : null;
+    return best;
   }
   function _unused() {
     var s = 1, ox = 0, oy = 0;

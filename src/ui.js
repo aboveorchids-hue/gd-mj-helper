@@ -756,10 +756,12 @@
     // 自己的吃碰：讀不清的那組沿用之前的（你改過的優先）
     var my = rec.melds0.map(function (g, j) { var o = S.melds[0][j]; return OVR.m[0][j] || ownMeld(g) || (o && o.tile != null ? o : null); }), myOK = my.every(function (m) { return m; });
     var n = hc.length + (dc ? 1 : 0) + 3 * my.length;
-    if (!CLAIMQ && hc.length && !rec.revealed) {
+    if (hc.length && !rec.revealed) {
       var hkey = hc.map(lab).join(',') + '|' + lab(dc) + '|' + JSON.stringify(my);
       var hs = stable('hand', hkey);
-      if (!quiet || ((n === 13 || n === 14) && myOK && (hLow === 0 || hs >= 2))) {
+      // 遊戲在問吃碰時手牌會變暗：全部讀得很清楚、而且連續兩次一樣才收
+      var qOK = !CLAIMQ || (n === 13 && hLow === 0 && hs >= 2);
+      if (qOK && (!quiet || ((n === 13 || n === 14) && myOK && (hLow === 0 || hs >= 2)))) {
         ns.hand = hc.map(lab).filter(function (x) { return x != null; });
         ns.drawn = dc ? lab(dc) : null;
         var my2 = my.filter(function (m) { return m; });
