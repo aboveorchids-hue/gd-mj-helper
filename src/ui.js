@@ -709,7 +709,22 @@
     var ls = g.cells.map(lab).filter(function (x) { return x != null; });
     if (g.kind === 'akong') return ls.length ? { type: 'akong', tile: ls[0] } : null;
     if (g.kind === 'mkong') { var m = mode(ls); return m != null ? { type: 'mkong', tile: m } : null; }
-    return meldOf(ls);
+    return meldOf(ls) || meldDecode(g.cells);
+  }
+  // 三張讀出來湊不成吃或碰：每張拿分數前幾名的讀法，找湊得成吃或碰、分數加起來最高的那組
+  function meldDecode(cells) {
+    if (!cells || cells.length !== 3) return null;
+    var opts = cells.map(function (c) {
+      if (!c || !c.all) return [];
+      return Object.keys(c.all).map(Number).filter(function (l) { return l < 34; })
+        .sort(function (a, b) { return c.all[b] - c.all[a]; }).slice(0, 5).map(function (l) { return { l: l, s: c.all[l] }; });
+    });
+    var best = null;
+    opts[0].forEach(function (a) { opts[1].forEach(function (b) { opts[2].forEach(function (d) {
+      var m = meldOf([a.l, b.l, d.l]), sc = a.s + b.s + d.s;
+      if (m && (!best || sc > best.s)) best = { m: m, s: sc };
+    }); }); });
+    return best && best.s / 3 > 0.45 ? best.m : null;
   }
   function mode(ls) { var c = {}, b = null; ls.forEach(function (x) { c[x] = (c[x] || 0) + 1; if (b == null || c[x] > c[b]) b = x; }); return b; }
   function meldOf(ls) {
@@ -724,6 +739,7 @@
     if (cells.kong) { var k = cells.kl != null ? cells.kl : mode(good); return k != null ? { type: 'mkong', tile: k } : { type: 'pon', tile: null }; }
     var m = good.length === 3 ? meldOf(good) : null;
     if (m) return m;
+    if (cells.length === 3 && cells.every(function (c) { return c && c.l < 34; })) { m = meldDecode(cells); if (m) return m; } // 三張都讀到了但湊不成：找最像的吃或碰
     if (good.length === 2 && good[0] === good[1]) return { type: 'pon', tile: good[0] };
     return { type: 'pon', tile: null, got: good.length ? good[0] : null };
   }

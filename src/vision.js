@@ -15,7 +15,7 @@ var VISION = (function () {
       (T[t.v] = T[t.v] || []).push({ l: LID[t.l], f: f, u: 0 });
     });
     // 自己的吃碰：手牌範本＋吃碰專用範本
-    T.HM = (T.H || []).concat(T.MH || []);
+    T.HM2 = (T.H || []).concat(T.MH2 || []); // MH2：用新的切法切的吃碰範本（舊的 MH／HM 不再用）
   }
   decodeTpl();
   function addTemplate(v, l, f) { (T[v] = T[v] || []).push({ l: l, f: f, u: 1 }); }
@@ -123,11 +123,12 @@ var VISION = (function () {
   // 讀一格：先在原位比，不夠像再上下左右挪一點找
   var SHIFT = { H: [0.06, 0.08], M: [0.05, 0.05], R0: [0.06, 0.06], R: [0.06, 0.06], B: [0.05, 0.05], L: [0.06, 0.1], Rt: [0.06, 0.1], T: [0.07, 0.07] };
   // 自己的吃碰用手牌的範本比（牌面跟手牌一樣，只是比較矮）：框往上多拿一點、下面少拿一點
-  var SUBM = [0, -0.05, 1, 0.9];
+  // 自己的吃碰：切掉下面灰色和橘色的牌底、左右各多拿一點，跟手牌的牌面才對得上（大小兩種視窗的一萬到七萬、筒、索都試過）
+  var SUBM = [-0.03, -0.05, 1.03, 0.85];
   function readSlot(s, opt) {
     var v0 = s[0], x = s[2], y = s[3], w = s[4], h = s[5], rot = ROT[v0], rowFrom = opt && opt.rowFrom;
     var hm = v0 === 'M' && s[1].indexOf('m0top') !== 0; // 槓上面那張還是用原本的吃碰範本
-    var v = hm ? 'HM' : v0, sub = hm ? SUBM : null;
+    var v = hm ? 'HM2' : v0, sub = hm ? SUBM : null;
     var f = feat(x, y, w, h, rot, sub), m = match(v, f, rowFrom), best = m, bf = f, bdx = 0, bdy = 0;
     if (m.s < 0.86) {
       var sx = SHIFT[v0][0] * w, sy = SHIFT[v0][1] * h;
