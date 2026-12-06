@@ -37,7 +37,7 @@ var AI = (function () {
   // ---------- 對手聽牌估計 ----------
   function tenpaiProb(st, s) {
     if (st.tenpai && st.tenpai[s] != null) return st.tenpai[s];
-    var turn = (st.discards[s] || []).length;
+    var turn = Math.max((st.discards[s] || []).length, (st.discN && st.discN[s]) || 0); // 被吃碰拿走的牌也算（打過幾張）
     var melds = (st.melds[s] || []).length;
     var base = 1 / (1 + Math.exp(-(turn - 10) / 2.2)); // 第 6 巡約 14%、第 10 巡 50%、第 14 巡 86%
     base = base * 0.75;
@@ -587,24 +587,49 @@ var AI = (function () {
       r.score = speedScore(r); r.maxTp = gp.maxTp;
       return r;
     });
-    if (!opts.only) finish(rows);
+    if (!opts.only) finish(rows, st);
     return { rows: rows, danger: danger, tsumo: tsumo, shanten14: MJ.shanten(c14, m), unseen: unseen, df: gp.df, open: open, maxTp: gp.maxTp };
   }
 
   // 排序；標出「跟第一名差不多」的牌；寫下這次為什麼這樣打（多核心時各自算完再合起來排）
   // 很危險才防守：有人很可能聽牌了（60% 以上），而且我還差兩步以上 → 打最安全的；不然照最快過三番
   var DEFEND_TP = 0.6;
-  function defending(maxTp, bestVs) { return maxTp >= DEFEND_TP && bestVs >= 2; }
-  function finish(rows) {
+  // 棄胡：來不及了（還差很遠、牌快摸完）或有人很可能聽了、自己還差 2 向聽以上。棄了就一路打安全牌，只有聽牌而且打的牌夠安全才回頭
+  var FOLD_WALL = { 2: 36, 3: 48 }, RISKY1 = 0.12, RISKY0 = 0.2, SAFE_BACK = 0.05;
+  function foldReason(st, bestVs, maxTp) {
+    if (bestVs >= 2 && maxTp >= DEFEND_TP) return 'danger';
+    var w = st && st.wallLeft;
+    if (w != null && bestVs >= 2 && w <= FOLD_WALL[Math.min(3, bestVs)]) return 'late';
+    return null;
+  }
+  function defending(maxTp, bestVs, st) { return !!(st && st.folded) || !!foldReason(st, bestVs, maxTp); }
+  function finish(rows, st) {
     if (!rows.length) return rows;
     rows.forEach(function (r) { r.score = speedScore(r); });
     var bestVs = Math.min.apply(null, rows.map(function (r) { return r.vs; })), maxTp = rows[0].maxTp || 0;
     var fast = rows.slice().sort(function (a, b) { return b.score - a.score; })[0];
-    if (defending(maxTp, bestVs)) rows.sort(function (a, b) { return a.pDeal - b.pDeal || b.score - a.score; });
-    else rows.sort(function (a, b) { return b.score - a.score; });
+    var bySafe = function (a, b) { return a.pDeal - b.pDeal || b.score - a.score; };
+    var why = 'fast', reason = foldReason(st, bestVs, maxTp);
+    if (st && st.folded) {
+      // 已經棄胡：聽牌了、而且打的那張夠安全才回頭
+      var back = rows.filter(function (r) { return r.vs === 0 && r.pDeal <= SAFE_BACK; }).sort(function (a, b) { return b.score - a.score; })[0];
+      if (back) { rows.sort(function (a, b) { return b.score - a.score; }); rows.splice(rows.indexOf(back), 1); rows.unshift(back); why = 'back'; }
+      else { rows.sort(bySafe); why = 'fold'; reason = 'kept'; }
+    } else if (reason) { rows.sort(bySafe); why = 'fold'; }
+    else {
+      rows.sort(function (a, b) { return b.score - a.score; });
+      var late = (st && st.wallLeft != null && st.wallLeft <= FOLD_WALL[2]) || maxTp >= DEFEND_TP;
+      var lim = bestVs === 0 ? RISKY0 : bestVs === 1 && late ? RISKY1 : null;
+      if (lim != null && rows[0].pDeal > lim) { // 要打的那張太危險：改打夠安全的裡面最好的（都不夠安全就打最安全的）
+        var ok = rows.filter(function (r) { return r.pDeal <= lim; });
+        var pick = ok.length ? ok[0] : rows.slice().sort(bySafe)[0];
+        rows.splice(rows.indexOf(pick), 1); rows.unshift(pick); why = 'risky';
+      }
+    }
     var top = rows[0];
-    top.why = top.tile === fast.tile ? 'fast' : 'safe';
-    rows.forEach(function (r) { r.close = r !== top && top.why !== 'safe' && r.vs === top.vs && r.uke >= top.uke * 0.9; });
+    top.why = why === 'fast' ? (top.tile === fast.tile ? 'fast' : 'safe') : why;
+    top.foldReason = reason; top.riskOf = fast.pDeal; top.fastTile = fast.tile;
+    rows.forEach(function (r) { r.close = r !== top && top.why === 'fast' && r.vs === top.vs && r.uke >= top.uke * 0.9; });
     top.fanTie = rows.some(function (r) { return r !== top && r.vs === top.vs && r.uke === top.uke && r.fan < top.fan; });
     return rows;
   }
@@ -738,7 +763,7 @@ var AI = (function () {
         var sc = list.filter(function (x) { return x.score != null; }).sort(function (a, b) { return b.score - a.score; });
         if (!sc.length || !row.pass) return { action: 'pass', best: sc[0] || null, close: false };
         var b = sc[0], pv = row.pass.vs;
-        if (defending(gp.maxTp, pv)) return { action: 'pass', best: b, close: false, why: 'safe' };
+        if (defending(gp.maxTp, pv, st)) return { action: 'pass', best: b, close: false, why: 'safe' };
         var go = b.kind === 'kong' ? b.vs <= pv : b.vs < pv;
         return { action: go ? b.kind : 'pass', best: b, close: false };
       }

@@ -233,6 +233,9 @@
   }
   // 目前的建議（簡單模式顯示用）：discard＝輪到我打牌；claim＝等別人打牌（先算好吃碰）；none＝其他
   var ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' };
+  // 這一局是不是已經棄胡（棄了就打安全牌到底，聽牌而且打的牌夠安全才回頭）
+  var FOLD = false;
+  function aiState() { var st = JSON.parse(JSON.stringify(S)); st.folded = FOLD; st.discN = DISCN.slice(); return st; }
   function analyze() {
     var all = S.hand.length + (S.drawn != null ? 1 : 0) + 3 * S.melds[0].length;
     if (all === 13 && S.drawn == null) { analyzeClaims(); return; }
@@ -241,7 +244,7 @@
       $('#advice').innerHTML = '<p class="muted">輪到你打牌時（手牌＋摸牌＋副露 = 14 張）會建議打哪張；等別人打牌時（13 張）會先算好吃碰。現在是 ' + all + ' 張。</p>';
       ADV.mode = 'none'; ADV.msg = all ? '手牌讀到 ' + all + ' 張（要 13 或 14 張），等畫面穩定…' : '等手牌出現…'; renderSimpleAdvice(); return;
     }
-    var st = JSON.parse(JSON.stringify(S));
+    var st = aiState();
     var id = ++jobId, t0 = performance.now();
     var cands = AI.candidates(st).sort(function (a, b) { return b.cost - a.cost; });
     ADV.mode = 'discard'; ADV.r = null; ADV.st = st; ADV.pre = null;
@@ -267,7 +270,7 @@
         var r = e.data.r;
         if (r.error) { busy = false; showAdvice(r); return; }
         if (!merged) merged = r; else merged.rows = merged.rows.concat(r.rows);
-        if (++done === jobs.length) { busy = false; AI.finish(merged.rows); showAdvice(merged, jobs.length, performance.now() - t0); }
+        if (++done === jobs.length) { busy = false; AI.finish(merged.rows, st); showAdvice(merged, jobs.length, performance.now() - t0); }
       };
       w.postMessage({ id: id, st: st, only: b.tiles });
     });
@@ -281,7 +284,7 @@
     return { hand: hk, full: hk + '|' + Math.floor(nd / 6) + '|' + JSON.stringify(st.melds.slice(1).map(function (m) { return m.length; })) + JSON.stringify(st.tenpai) };
   }
   function analyzeClaims() {
-    var st = JSON.parse(JSON.stringify(S)), keys = claimKeys(st);
+    var st = aiState(), keys = claimKeys(st);
     if (busy && jobKind === 'discard') jobId++; // 上一手的打牌建議還在算：不要了
     ADV.mode = 'claim';
     if (keys.full === ADV.claimKey && ADV.claim) { renderSimpleAdvice(); return; }
@@ -365,11 +368,15 @@
   function whyText(r) { // 這次為什麼這樣打（最快過三番）
     var top = r.rows[0], u = Math.round(top.uke), f = Math.round(top.fan * 10) / 10;
     var sh = top.vs === 0 ? '打了就聽牌，能胡三番以上的有 ' + u + ' 張' : '打了 ' + top.vs + ' 向聽，有效進張 ' + u + ' 張';
-    if (top.why === 'safe') {
-      var s = 1; for (var q = 2; q <= 3; q++) if (r.danger.opp[q].tenpai > r.danger.opp[s].tenpai) s = q;
-      var bv = Math.min.apply(null, r.rows.map(function (x) { return x.vs; }));
-      return '防守：' + SEATS[s] + '很可能聽牌了（約 ' + pct(r.danger.opp[s].tenpai) + '），你最快也還差 ' + bv + ' 向聽，先打安全的・' + sh;
+    var s = 1; for (var q = 2; q <= 3; q++) if (r.danger.opp[q].tenpai > r.danger.opp[s].tenpai) s = q;
+    var bv = Math.min.apply(null, r.rows.map(function (x) { return x.vs; }));
+    if (top.why === 'fold') {
+      var rs = top.foldReason === 'kept' ? '這局已經棄胡' : top.foldReason === 'late' ? '還差 ' + bv + ' 向聽、只剩 ' + S.wallLeft + ' 張，來不及了' : SEATS[s] + '很可能聽牌了（約 ' + pct(r.danger.opp[s].tenpai) + '），你還差 ' + bv + ' 向聽';
+      return '棄胡：' + rs + '，打安全牌到這局結束（放槍約 ' + pct(top.pDeal) + '）';
     }
+    if (top.why === 'back') return '回頭進攻：聽牌了，而且這張夠安全（放槍約 ' + pct(top.pDeal) + '）・' + sh;
+    if (top.why === 'risky') return '這張比較危險就不打：最快的打法要打 ' + MJ.tname(top.fastTile) + '（放槍約 ' + pct(top.riskOf) + '），改打安全一點的（約 ' + pct(top.pDeal) + '）・' + sh;
+    if (top.why === 'safe') return '防守：' + SEATS[s] + '很可能聽牌了（約 ' + pct(r.danger.opp[s].tenpai) + '），先打安全的・' + sh;
     var tg = top.vs === 0 ? '胡了約 ' + f + ' 番' : top.dir === '一向聽' || top.dir === '換聽湊番' ? '聽牌後約 ' + f + ' 番' : '目標 ' + top.dir + '（約 ' + f + ' 番）';
     return '最快過三番：' + sh + '・' + tg + (top.fanTie ? '・一樣快，選番數高的' : '');
   }
@@ -394,6 +401,7 @@
     }
     h += '</div><p class="muted">打法：最快過三番。每張牌打掉後，算「離一副能胡三番以上的聽牌還差幾步」（有效向聽）和「摸到哪些牌會變快」（有效進張）。一向聽、聽牌時每種摸牌、打牌、胡牌都實際算番，不到三番的不算；更遠的時候看三番以上、跟吃碰合得來的牌型（門清、斷么、平和、風刻、碰碰和、混一色…）哪個最快。先比有效向聽，再比有效進張，一樣快才選番數高的。只有很危險時（有人聽牌機率 60% 以上、你還差兩步以上）才改打最安全的。吃碰也一樣：叫了變快才叫。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多快。</p>';
     $('#advice').innerHTML = h;
+    if (r.rows && r.rows[0] && ADV.st && handKeyOf(ADV.st) === handKeyOf(S)) { var tw = r.rows[0].why; if (tw === 'fold' && !FOLD) { FOLD = true; addLog('棄胡：之後打安全牌到這局結束'); } else if (tw === 'back' && FOLD) { FOLD = false; addLog('聽牌了、打的牌也夠安全：回頭進攻'); } }
     ADV.mode = 'discard'; ADV.r = r; renderSimpleAdvice();
   }
 
@@ -498,7 +506,8 @@
   function voiceDiscard(r) {
     var top = r.rows[0], pre = '';
     if (tsumoOK(r)) { speak('自摸！', SELFQ ? 'tsumo|' + SELFQ.at : 'd|' + handKeyOf(S) + '|tsumo'); return; }
-    if (top.why === 'safe' && r.danger) { var s2 = 1; for (var q = 2; q <= 3; q++) if (r.danger.opp[q].tenpai > r.danger.opp[s2].tenpai) s2 = q; pre = '小心' + SEATS[s2] + '，'; }
+    if (top.why === 'fold') pre = '棄胡，';
+    else if ((top.why === 'safe' || top.why === 'risky') && r.danger) { var s2 = 1; for (var q = 2; q <= 3; q++) if (r.danger.opp[q].tenpai > r.danger.opp[s2].tenpai) s2 = q; pre = '小心' + SEATS[s2] + '，'; }
     speak(pre + '打' + sayTile(top.tile), 'd|' + handKeyOf(S) + '|' + top.tile);
   }
   function voiceClaim(f) {
@@ -735,7 +744,7 @@
       RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; OVR = newOvr();
       prevDealer = dealerSeen ? S.dealer : null; dealerSeen = false; firstTurn = null; streakPending = prevDealer != null; noBadgeN = 0;
       ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims;
-      pendingDealer = true; addLog('—— 新的一局 ——');
+      pendingDealer = true; FOLD = false; addLog('—— 新的一局 ——');
     } else if (!(rivN === 0 && hadPlay)) stable('newhand', 0);
     var lows = 0;
     // 遊戲在問要不要吃碰槓胡：記下剛打出的那張、手牌哪幾張是亮的
@@ -1036,7 +1045,7 @@
   if ($('#rotSel')) $('#rotSel').onchange = function () { if (stream) { chooseRotation(); simpleStatus(); } };
   if ($('#sVoice')) { $('#sVoice').checked = VOICE.on; $('#sVoice').onchange = function () { setVoice(this.checked); }; }
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
-  function resetGame() { CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
+  function resetGame() { FOLD = false; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
 
   // 給自動測試用
   window.MJDEBUG = {
