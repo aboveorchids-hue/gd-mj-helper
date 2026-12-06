@@ -435,10 +435,17 @@ var VISION = (function () {
     var hu = btn(1885);
     return { chi: g(btn(585)), pon: g(btn(865)), kong: g(btn(1145)), win: hu[0] > 100 && hu[0] - hu[1] > 25 };
   }
+  // 放大顯示的那張：整張白、上下左右的邊都白。你打牌的位置跟你牌河第二排有重疊，只看中間會把牌河的小牌當成剛打的牌
+  function isPopupTile(s) {
+    var x = s[2], y = s[3], w = s[4], h = s[5];
+    var L = whiteFrac(x + 4, y + 20, w * 0.1, h - 40, 150), R = whiteFrac(x + w * 0.9 - 4, y + 20, w * 0.1, h - 40, 150);
+    var T = whiteFrac(x + 10, y + 6, w - 20, h * 0.12, 150), B = whiteFrac(x + 10, y + h * 0.84, w - 20, h * 0.12, 150);
+    return T > 0.4 && B > 0.4 && (L + R) / 2 > 0.45 && whiteFrac(x + 15, y + 15, w - 30, h - 30, 150) > 0.3;
+  }
   function readPopup() {
     for (var p = 0; p < 4; p++) {
       var s = SLK['pop' + p];
-      if (whiteFrac(s[2] + 15, s[3] + 15, s[4] - 30, s[5] - 30, 150) > 0.5) {
+      if (isPopupTile(s)) {
         var c = tileCell(s); if (c.s > 0.5) return { p: p, l: c.l, s: c.s, low: c.low, cell: c };
       }
     }
