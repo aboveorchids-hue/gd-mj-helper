@@ -243,9 +243,15 @@ var VISION = (function () {
   function handCell(s) {
     var a = tileCell(s);
     if (a.s >= 0.9) return a;
-    var b = tileCell(['H', s[1], s[2] - 2, 1415, 146, 215]);
+    var b = tileCell(['H', s[1], s[2] - 2, s[3] - 12, 146, 215]);
     return b.s > a.s ? b : a;
   }
+  // 點了一張準備打：那張牌會往上浮。找每張牌的上緣（從上往下第一條整條都是白的線）
+  function tileTop(x, w, y0) {
+    for (var y = y0 - 96; y <= y0 + 24; y += 3) if (whiteFrac(x + w * 0.22, y, w * 0.56, 2, 170) > 0.7) return y;
+    return null;
+  }
+  function liftOf(top, ref) { return top != null && ref != null && ref - top >= 12 ? Math.min(110, ref - top) : 0; }
   // 一塊區域亮度的第 80 百分位（牌面白底的亮度，不受符號顏色影響）
   function lev80(x, y, w, h) {
     var v = [], d = IMG.d;
@@ -253,9 +259,10 @@ var VISION = (function () {
     v.sort(function (a, b) { return a - b; }); return v[Math.floor(v.length * 0.8)];
   }
   // 手牌那一排的某個位置是什麼：自己的吃碰（白牌面、下面灰色側邊）、手牌（下面也是牌面）、暗槓的牌背（金色）、空的
-  function rowClass(x, w) {
-    var face = lev80(x + w * 0.18, 1440, w * 0.64, 120), bot = lev80(x + w * 0.2, 1600, w * 0.6, 18);
-    var c = meanRGB(x + w * 0.2, 1450, w * 0.6, 100);
+  function rowClass(x, w, dy) {
+    dy = dy || 0;
+    var face = lev80(x + w * 0.18, 1440 - dy, w * 0.64, 120), bot = lev80(x + w * 0.2, 1600 - dy, w * 0.6, 18);
+    var c = meanRGB(x + w * 0.2, 1450 - dy, w * 0.6, 100);
     if (c[0] > 150 && c[2] < 120 && c[0] - c[2] > 60 && c[0] - c[1] < 90) return 'gold'; // 牌背：金色
     if (c[2] > 160 && c[2] - c[0] > 60 && c[2] - c[1] > 10) return 'gold'; // 牌背：藍色
     if (face >= 200 && bot < 0.8 * face) return 'meld';
@@ -280,13 +287,21 @@ var VISION = (function () {
     out.melds0 = groups;
     var hand = [];
     var startX = groups.length ? SLK['m0_' + (groups.length - 1) + '_2'][2] + 131 : 0;
-    for (var k = 0; k < 13; k++) {
-      var s2 = SLK['hand' + k]; if (s2[2] < startX - 5) continue;
+    // 每張牌的上緣：被點起來（準備打）的那張會比其他張高，往上移再讀，才不會讀錯或漏掉
+    var ks = [], tops = [], k, ds = SLK.drawn;
+    for (k = 0; k < 13; k++) { var sk = SLK['hand' + k]; if (sk[2] < startX - 5) continue; ks.push(k); tops.push(tileTop(sk[2], sk[4], sk[3])); }
+    var dTop = tileTop(ds[2], ds[4], ds[3]);
+    var known = tops.concat([dTop]).filter(function (t) { return t != null; }).sort(function (a, b) { return a - b; });
+    var ref = known.length >= 3 ? known[Math.floor(known.length / 2)] : null; // 大多數牌的上緣（中位數）
+    out.lifted = null;
+    ks.forEach(function (k, i) {
+      var s2 = SLK['hand' + k], dy = liftOf(tops[i], ref);
+      if (dy) { s2 = [s2[0], s2[1], s2[2], s2[3] - dy, s2[4], s2[5]]; out.lifted = { k: k, dy: dy }; }
       var face = lev80(s2[2] + 25, s2[3] + 15, s2[4] - 50, 130);
-      if (face >= 100 && rowClass(s2[2], s2[4]) !== 'meld') { var cc = handCell(s2); cc.br = meanRGB(s2[2] + 20, s2[3] + 30, s2[4] - 40, s2[5] - 60); hand.push(cc); }
-    }
+      if (face >= 100 && rowClass(s2[2], s2[4], dy) !== 'meld') { var cc = handCell(s2); cc.br = meanRGB(s2[2] + 20, s2[3] + 30, s2[4] - 40, s2[5] - 60); if (dy) cc.lift = dy; hand.push(cc); }
+    });
     out.hand = hand;
-    var ds = SLK.drawn;
+    var ddy = liftOf(dTop, ref); if (ddy) { ds = [ds[0], ds[1], ds[2], ds[3] - ddy, ds[4], ds[5]]; out.lifted = { k: 'drawn', dy: ddy }; }
     out.drawn = whiteFrac(ds[2] + 20, ds[3] + 40, ds[4] - 40, ds[5] - 60, 110) > 0.35 ? handCell(ds) : null;
     // 張數對不上（吃碰後的動畫、讀錯）：標出來，讀牌那邊先不採用
     var n = hand.length + (out.drawn ? 1 : 0) + 3 * groups.length;

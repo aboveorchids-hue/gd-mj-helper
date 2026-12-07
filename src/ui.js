@@ -208,9 +208,10 @@
   function changed() {
     for (var q = 0; q < 4; q++) if (JSON.stringify(RAW[q].filter(function (x) { return x != null; })) !== JSON.stringify(S.discards[q])) RAW[q] = S.discards[q].slice();
     renderState();
-    $('#autoAnalyze').checked && scheduleAnalyze();
+    $('#autoAnalyze').checked && scheduleAnalyze(true);
   }
-  function scheduleAnalyze() { clearTimeout(autoTimer); autoTimer = setTimeout(analyze, 250); }
+  // manual：你自己改了牌（或按了重算）：這手的建議可以換；畫面自動讀到的小修正不換
+  function scheduleAnalyze(manual) { if (manual) LOCK.key = ''; clearTimeout(autoTimer); autoTimer = setTimeout(analyze, 250); }
 
   // ---------- 分析：用多個背景執行緒（iPad Pro M2 有 8 核心）平行模擬 ----------
   var pool = [], jobId = 0, busy = false, jobKind = '';
@@ -247,12 +248,15 @@
     var st = aiState();
     var id = ++jobId, t0 = performance.now();
     var cands = AI.candidates(st).sort(function (a, b) { return b.cost - a.cost; });
-    ADV.mode = 'discard'; ADV.r = null; ADV.st = st; ADV.pre = null;
+    // 同一手牌重算：舊的建議先留著（不要閃一下「算一下…」），算好再換（鎖住的那張不會變）
+    var same = ADV.mode === 'discard' && ADV.r && ADV.st && handKeyOf(ADV.st) === handKeyOf(st);
+    ADV.mode = 'discard'; if (!same) { ADV.r = null; ADV.pre = null; } ADV.st = st;
     // 剛吃碰完：先拿「等別人打牌時」算好的「叫了之後打哪張」頂著，馬上就有建議，算完再換成新的
     var cc = ADV.claim;
     if (cc && cc.rows && st.melds[0].length === cc.st.melds[0].length + 1) {
       var nm = st.melds[0][st.melds[0].length - 1];
       cc.rows.forEach(function (r) { r.opts.forEach(function (o) { if (o.discard != null && o.meld && o.meld.tile === nm.tile && (o.meld.type === nm.type || (o.meld.type !== 'chi' && nm.type !== 'chi'))) ADV.pre = { t: o.discard }; }); });
+      if (ADV.pre && handKeyOf(st) !== LOCK.key) LOCK = { key: handKeyOf(st), tile: ADV.pre.t, top: null, soft: true };
     }
     renderSimpleAdvice();
     var ws = getPool(coreCount());
@@ -275,7 +279,7 @@
       w.postMessage({ id: id, st: st, only: b.tiles });
     });
   }
-  $('#btnAnalyze').onclick = analyze;
+  $('#btnAnalyze').onclick = function () { LOCK.key = ''; analyze(); };
 
   // ---------- 等別人打牌時：先把「每張牌被打出來時要不要糊／槓／碰／吃」算好 ----------
   function claimKeys(st) {
@@ -354,16 +358,25 @@
   }
 
   function pct(x) { return (x * 100).toFixed(x < 0.1 ? 1 : 0) + '%'; }
-  // 同一手牌：上一次建議的那張還在「差不多」的範圍內，就繼續建議它（不要一下這張一下那張）
-  var STICK = { key: '', tile: null };
+  // 同一手牌（輪到你、手上的牌沒變）：建議鎖住。這段時間畫面只會讀到小修正（牌河、剩餘張數），重算出來的差異不值得讓你換牌。
+  // 只有你自己改了牌、按了重算，或手上的牌真的變了，才換。剛吃碰完先拿「叫的時候說的然後打哪張」（soft：一樣快才留著）
+  var LOCK = { key: '', tile: null, top: null, soft: false };
   function handKeyOf(st) { return JSON.stringify([st.hand.slice().sort(function (a, b) { return a - b; }), st.drawn, st.melds[0]]); }
+  var TOPF = ['why', 'foldReason', 'riskOf', 'fastTile', 'fastDRisk', 'fanTie'];
   function stickTop(r) {
     var key = ADV.st ? handKeyOf(ADV.st) : '', rows = r.rows;
-    if (key === STICK.key && STICK.tile != null && rows[0] && rows[0].tile !== STICK.tile) {
-      var i = rows.findIndex(function (x) { return x.tile === STICK.tile; });
-      if (i > 0 && rows[i].close) { var prev = rows.splice(i, 1)[0]; prev.why = rows[0].why; prev.close = false; rows.unshift(prev); rows[1].close = true; }
+    if (key === LOCK.key && LOCK.tile != null && rows[0] && rows[0].tile !== LOCK.tile) {
+      var i = rows.findIndex(function (x) { return x.tile === LOCK.tile; });
+      if (i > 0 && (!LOCK.soft || rows[i].vs <= rows[0].vs)) {
+        var prev = rows.splice(i, 1)[0], src = LOCK.top || rows[0];
+        TOPF.forEach(function (f) { prev[f] = src[f]; }); // 說明文字也照上一次的
+        if (!LOCK.top) prev.why = rows[0].why;
+        prev.close = false; rows.unshift(prev);
+      }
     }
-    STICK = { key: key, tile: rows[0] ? rows[0].tile : null };
+    var t = rows[0], snap = null;
+    if (t) { snap = {}; TOPF.forEach(function (f) { snap[f] = t[f]; }); }
+    LOCK = { key: key, tile: t ? t.tile : null, top: snap, soft: false };
   }
   function threatSeat(d) { var s = 1; for (var q = 2; q <= 3; q++) if ((d.opp[q].threat || d.opp[q].tenpai) > (d.opp[s].threat || d.opp[s].tenpai)) s = q; return s; }
   function whyText(r) { // 這次為什麼這樣打（最快過三番）
@@ -439,6 +452,7 @@
     MISLOG[key] = 1;
     addLog('⚠ 番數跟遊戲對不上：自摸 ' + MJ.tname(S.drawn) + '，遊戲' + (game ? '可以胡' : '不給胡') + '；小助手算' + (r.tsumo ? ' ' + r.tsumo.fan + ' 番（' + fanDesc(r.tsumo.detail && r.tsumo.detail.list) + '）' : '手牌沒有胡') + '。' + handDesc());
   }
+  var CLAIMLOCK = { key: null, d: null };
   function bannerFor(r, seat) { // seat：誰打的（不知道時給 null）
     var t = tileHTML(r.tile, 'big');
     var who = seat == null || seat < 0 ? '別人打' : SEATS[seat] + '打';
@@ -447,6 +461,9 @@
     if (ronState(r) === 'check') return '<div class="banner wait">' + who + ' ' + t + '<span class="bw">糊？</span><span class="bs">遊戲好像可以糊，但小助手讀到的手牌胡不了：請看遊戲的「糊」有沒有亮</span></div>';
     var d = seat == null || seat < 0 ? r.other : seatDecision(r, seat); // 不知道誰打的、或不是上家打的：只能碰槓
     if (!r.pass && r.opts.some(function (x) { return !x.skip; })) return '<div class="banner wait">' + who + ' ' + t + '<span class="bs">還在算…</span></div>';
+    // 遊戲還在問同一張：第一次說的就不改（中途重算不換說法）
+    var qk = CLAIMQ ? [CLAIMQ.s, CLAIMQ.t, CLAIMQ.at, r.tile, seat].join('|') : null;
+    if (qk && CLAIMLOCK.key === qk) d = CLAIMLOCK.d; else if (qk) CLAIMLOCK = { key: qk, d: d };
     if (d.action === 'pass') return '<div class="banner no">' + who + ' ' + t + '<span class="bw">過</span><span class="bs">' + (d.why === 'safe' ? '有人很可能聽了，先不叫' : '叫了也沒有更快') + '</span></div>';
     var b = d.best;
     return '<div class="banner go">' + who + ' ' + t + '<span class="bw">' + ACT[b.kind] + '！</span>' + (b.kind === 'chi' ? '<span class="bs">用 ' + b.use.map(function (x) { return tileHTML(x, 'mid'); }).join('') + '</span>' : '') +
@@ -1037,19 +1054,19 @@
       var j = +mel.dataset.mj, q = +mel.dataset.mq, g = lastMy[j];
       meldFix(g ? g.cells : null, q, S.melds[0][j], '你吃碰的這張是什麼？', function (m) {
         S.melds[0][j] = m; OVR.m[0][j] = m; ST.hand = null;
-        renderState(); scheduleAnalyze(); simpleStatus();
+        renderState(); scheduleAnalyze(true); simpleStatus();
       });
       return;
     }
     var el = e.target.closest('[data-hi],[data-hd]'); if (!el) return;
     if (el.dataset.hd) {
-      teach(lastDrawn, '摸到的這張是什麼？', function (t) { S.drawn = t; renderState(); scheduleAnalyze(); simpleStatus(); });
+      teach(lastDrawn, '摸到的這張是什麼？', function (t) { S.drawn = t; renderState(); scheduleAnalyze(true); simpleStatus(); });
       return;
     }
     var i = +el.dataset.hi, cell = lastHand[i];
     teach(cell, '這張手牌是什麼？', function () {
       S.hand = lastHand.map(lab).filter(function (x) { return x != null; }); ST.hand = null;
-      renderState(); scheduleAnalyze(); simpleStatus();
+      renderState(); scheduleAnalyze(true); simpleStatus();
     });
   });
   $('#sOpp').addEventListener('click', function (e) {
@@ -1058,7 +1075,7 @@
     var g = lastOpp[s] && lastOpp[s][j];
     meldFix(g, q, S.melds[s][j], SEATS[s] + '吃碰的這張是什麼？', function (m) {
       S.melds[s][j] = m; OVR.m[s][j] = m; ST['om' + s] = null;
-      renderState(); scheduleAnalyze(); simpleStatus();
+      renderState(); scheduleAnalyze(true); simpleStatus();
     });
   });
   $('#sRiv').addEventListener('click', function (e) {
@@ -1066,7 +1083,7 @@
     var p = +el.dataset.rp, i = +el.dataset.ri, cell = lastRiv[p] && lastRiv[p][i];
     teach(cell, SEATS[p] + '打出的第 ' + (i + 1) + ' 張是什麼？', function (t) {
       S.discards[p][i] = t; OVR.riv[p][i] = t; ST['riv' + p] = null;
-      renderState(); scheduleAnalyze(); simpleStatus();
+      renderState(); scheduleAnalyze(true); simpleStatus();
     });
   });
   $('#sStart').onclick = async function () {

@@ -297,9 +297,9 @@ var AI = (function () {
     passed.before.forEach(function (d) { wf[d] = Math.min(wf[d], 0.5); });
     passed.since.forEach(function (d) { wf[d] = Math.min(wf[d], 0.03); });
     var P = MJ.zeros(), F = MJ.zeros(), tot = 0, totAll = 0, totV = 0, nValid = 0, fanSum = 0, pat = {};
-    var maxTry = open ? 800 : 380, target = 220, t0 = Date.now();
+    // 固定的次數（不看時間）：同一個牌局，每次、每個核心算出來都一樣，建議才不會跳來跳去
+    var maxTry = open ? 700 : 320, target = 200, exactLeft = 260;
     for (var it = 0; it < maxTry && nValid < target; it++) {
-      if (Date.now() - t0 > 200 && nValid >= 40) break; // 時間到了：夠用就好
       var uu = u.slice(), melds = [], bad = false;
       for (i = 0; i < ms.length; i++) { var mx = ms[i].tile != null ? ms[i] : sampleMeld(uu, rnd, ms[i]); if (!mx) { bad = true; break; } melds.push(mx); }
       if (bad) continue;
@@ -318,7 +318,7 @@ var AI = (function () {
         var w = waits[i]; c[w]++;
         var qf = quickFan(c, melds, W, st.roundWind, closed, sty.k === 'qd');
         if (MJ.qualifies(qf.sure, isDealer)) valid.push({ t: w, fan: qf.f, top: qf.name }); // 大番就夠三番：不用細算
-        else if (!closed && Date.now() - t0 < 400) { // 吃碰過、又沒有明顯的大番：用遊戲的算番規則細算
+        else if (!closed && exactLeft-- > 0) { // 吃碰過、又沒有明顯的大番：用遊戲的算番規則細算（最多細算這麼多次）
           var r = MJ.scoreHand({ hand: c.slice(), counts: true, melds: melds, winTile: w, selfDraw: false, seatWind: W, roundWind: st.roundWind });
           if (r && MJ.qualifies(r.fan, isDealer)) valid.push({ t: w, fan: r.fan, top: topName(r.list) });
         }
