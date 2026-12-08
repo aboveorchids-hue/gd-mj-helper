@@ -381,7 +381,7 @@
   function threatSeat(d) { var s = 1; for (var q = 2; q <= 3; q++) if ((d.opp[q].threat || d.opp[q].tenpai) > (d.opp[s].threat || d.opp[s].tenpai)) s = q; return s; }
   function whyText(r) { // 這次為什麼這樣打（最快過三番）
     var top = r.rows[0], u = Math.round(top.uke), f = Math.round(top.fan * 10) / 10;
-    var sh = top.vs === 0 ? '打了就聽牌，能胡三番以上的有 ' + u + ' 張'
+    var sh = top.vs === 0 ? (top.waits && top.waits.length ? '打了就聽牌：' + waitText(top.waits) : '打了就聽牌，能胡三番以上的有 ' + u + ' 張')
       : top.vs === 1 && top.win != null ? '打了 1 向聽，有效進張 ' + u + ' 張，聽牌後平均能胡 ' + Math.round(top.win) + ' 張'
       : '打了 ' + top.vs + ' 向聽，有效進張 ' + u + ' 張';
     var s = threatSeat(r.danger), o = r.danger.opp[s];
@@ -790,7 +790,9 @@
     if (m) return m;
     if (cells.length === 3 && cells.every(function (c) { return c && c.l < 34; })) { m = meldDecode(cells); if (m) return m; } // 三張都讀到了但湊不成：找最像的吃或碰
     if (good.length === 2 && good[0] === good[1]) return { type: 'pon', tile: good[0] };
-    return { type: 'pon', tile: null, got: good.length ? good[0] : null };
+    var r = { type: 'pon', tile: null, got: good.length ? good[0] : null };
+    if (good.length > 1) r.seen = good; // 看得清的不只一張：都算看得到（算剩幾張時扣掉）
+    return r;
   }
   function riverList(p, cells, prev) {
     return cells.map(function (c, i) {
@@ -886,7 +888,7 @@
       if (om) {
         var ms = om.map(function (g, j) { return OVR.m[p][j] || oppMeld(g); });
         if (OVR.mfix[p]) ms = OVR.mfix[p].list.concat(ms.slice(OVR.mfix[p].readLen));
-        var mk = JSON.stringify(ms), os = stable('om' + p, mk), old = S.melds[p];
+        var mk = JSON.stringify(ms.map(function (m) { return [m.type, m.tile, m.got]; })), os = stable('om' + p, mk), old = S.melds[p]; // 看得清幾張（seen）會跳動：不算在「有沒有變」裡
         var okm = !quiet || (ms.length >= old.length && os >= (ms.length <= old.length + 1 ? 3 : 6));
         if (okm) {
           ns.melds[p] = ms.map(function (m, i) { var o = old[i]; return (m.tile == null && o && o.tile != null) ? o : m; });
@@ -1029,7 +1031,17 @@
     }, {});
   }
   var dirKey = '', patText = '', hsText = '';
-  function statusText(vs, uke) { return vs === 0 ? '聽牌，能胡三番以上的有 ' + Math.round(uke) + ' 張' : vs + ' 向聽・進張 ' + Math.round(uke) + ' 張'; }
+  // 聽哪幾張、各還剩幾張（扣掉你手上、牌河、吃碰看得到的），方便跟遊戲的糊牌提示對照
+  function waitText(d) {
+    if (!d || !d.length) return '';
+    var nr = 0, nt = 0;
+    var list = d.slice().sort(function (a, b) { return a.t - b.t; }).map(function (x) {
+      if (x.how === 'ron') nr += x.n; else if (x.how === 'tsumo') nt += x.n;
+      return MJ.tname(x.t) + '剩' + x.n + (x.how === 'tsumo' ? '（自摸才夠番）' : x.how === 'no' ? '（不夠三番）' : '');
+    });
+    return list.join('、') + '（能胡三番以上共 ' + nr + ' 張' + (nt ? '，另 ' + nt + ' 張只能自摸' : '') + '）';
+  }
+  function statusText(vs, uke, waits) { return vs === 0 ? (waits && waits.length ? '聽牌：' + waitText(waits) : '聽牌，能胡三番以上的有 ' + Math.round(uke) + ' 張') : vs + ' 向聽・進張 ' + Math.round(uke) + ' 張'; }
   function simpleStatus() {
     var el = $('#sStatus'); if (!el) return;
     var rec = lastRec, n = rec && rec.ok ? rec.hand.length : 0;
@@ -1068,12 +1080,12 @@
     if (dk !== dirKey) {
       dirKey = dk; var ds = AI.directions(S), hs = AI.handStatus(S);
       patText = !ds ? '' : ds.length ? '牌型：' + ds.slice(0, 2).map(function (d) { return d.name + '（' + d.fan + '番）'; }).join('、') : '牌型：吃碰的牌已經湊不出夠番的牌型';
-      hsText = hs ? statusText(hs.vs, hs.uke) : '';
+      hsText = hs ? statusText(hs.vs, hs.uke, hs.waits) : '';
     }
     var cur = hsText; // 等別人打牌：手上這 13 張
     if (S.drawn != null) { // 輪到你：照建議打之後
       cur = '';
-      if (ADV.mode === 'discard' && ADV.r && ADV.r.rows.length && ADV.st && handKeyOf(ADV.st) === handKeyOf(S)) cur = statusText(ADV.r.rows[0].vs, ADV.r.rows[0].uke) + '（照建議打之後）';
+      if (ADV.mode === 'discard' && ADV.r && ADV.r.rows.length && ADV.st && handKeyOf(ADV.st) === handKeyOf(S)) cur = statusText(ADV.r.rows[0].vs, ADV.r.rows[0].uke, ADV.r.rows[0].waits) + '（照建議打之後）';
     }
     $('#sDir').textContent = [cur ? '目前 ' + cur : '', patText].filter(Boolean).join('・');
     $('#sInfo').textContent = '圈風 ' + WINDS[S.roundWind] + '・門風 ' + WINDS[S.seatWind] + '・莊家 ' + SEATS[S.dealer] + (S.streak ? '（連 ' + S.streak + '）' : '') + '・剩 ' + S.wallLeft + ' 張' + (warn ? '　' + warn : '');

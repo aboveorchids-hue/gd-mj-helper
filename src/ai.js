@@ -5,7 +5,11 @@ var AI = (function () {
   // 座位：0 我、1 下家、2 對家、3 上家
 
   function meldTiles(x) {
-    if (x.tile == null) return x.got != null ? [x.got] : []; // 對手副露看不清是哪幾張（知道拿了別人哪張的話，至少那張算看得到）
+    if (x.tile == null) { // 對手的吃碰看不清楚：看得清的那幾張算看得到（你自己改過的、讀得出來的、或至少他拿走的那張）
+      if (x.ts) return x.ts.filter(function (t) { return t != null; });
+      if (x.seen) return x.seen.slice();
+      return x.got != null ? [x.got] : [];
+    }
     if (x.type === 'chi') return [x.tile, x.tile + 1, x.tile + 2];
     var n = x.type === 'pon' ? 3 : 4, r = []; for (var i = 0; i < n; i++) r.push(x.tile); return r;
   }
@@ -176,18 +180,19 @@ var AI = (function () {
   }
   // 看不清的吃碰：照他拿走的那張猜是哪一組
   function sampleMeld(u, rnd, x) {
-    var g = x.got;
-    if (g != null) {
-      var opts = [], ws = [], tot = 0;
-      if (u[g] >= 2) { opts.push({ type: 'pon', tile: g, use: [g, g] }); ws.push(1.2); tot += 1.2; }
-      if (g < 27) {
-        var r = g % 9;
-        [[-2, -1], [-1, 1], [1, 2]].forEach(function (d) {
-          if (r + d[0] < 0 || r + d[1] > 8) return;
-          var a = g + d[0], b = g + d[1];
-          if (u[a] && u[b]) { var w = u[a] * u[b] / 8; opts.push({ type: 'chi', tile: Math.min(a, g), use: [a, b] }); ws.push(w); tot += w; }
-        });
-      }
+    var seen = meldTiles(x); // 看得清的那幾張（已經不在牌堆裡了）
+    if (seen.length) {
+      var opts = [], ws = [], tot = 0, g = seen[0];
+      var tryMeld = function (type, tile, three, w) { // 這組三張扣掉看得到的，剩下的從牌堆拿
+        var rest = three.slice();
+        for (var i = 0; i < seen.length; i++) { var j = rest.indexOf(seen[i]); if (j < 0) return; rest.splice(j, 1); }
+        var need = {}; rest.forEach(function (t) { need[t] = (need[t] || 0) + 1; });
+        if (!Object.keys(need).every(function (t) { return u[t] >= need[t]; })) return;
+        rest.forEach(function (t) { w *= u[t] / 4; });
+        opts.push({ type: type, tile: tile, use: rest }); ws.push(w); tot += w;
+      };
+      tryMeld('pon', g, [g, g, g], 1.2);
+      if (g < 27) for (var a = g - 2; a <= g; a++) if (a >= 0 && ((a / 9) | 0) === ((g / 9) | 0) && a % 9 <= 6) tryMeld('chi', a, [a, a + 1, a + 2], 2);
       if (!tot) return null;
       var o = opts[pickW(ws, tot, rnd)]; o.use.forEach(function (t) { u[t]--; });
       return { type: o.type, tile: o.tile };
@@ -729,7 +734,7 @@ var AI = (function () {
   // 聽牌時：哪幾張胡了夠三番（放槍夠＝1 張，只有自摸才夠＝0.35 張）
   function validWaits(st, c13, m, unseen, memo) {
     var key = 'v' + c13.join(''), hit = memo && memo.get(key); if (hit) return hit;
-    var W = 0, WR = 0, FW = 0, tiles = [], hand = toList(c13), fl = st.flowers[0] || 0, tb = tableCounts(st);
+    var W = 0, WR = 0, FW = 0, tiles = [], detail = [], hand = toList(c13), fl = st.flowers[0] || 0, tb = tableCounts(st);
     for (var w = 0; w < 34; w++) {
       var u = unseen[w]; if (!u || c13[w] >= 4) continue;
       c13[w]++;
@@ -739,10 +744,11 @@ var AI = (function () {
         var ron = winValue(st, Object.assign({ selfDraw: false }, base), fl), tsu = winValue(st, Object.assign({ selfDraw: true }, base), fl);
         var k = ron && ron.ok ? 1 : tsu && tsu.ok ? TSUMO_SHARE : 0;
         if (k) { W += u * k; if (k === 1) WR += u; FW += u * k * (ron && ron.ok ? ron.fan : tsu.fan); tiles.push(w); }
+        detail.push({ t: w, n: u, how: ron && ron.ok ? 'ron' : tsu && tsu.ok ? 'tsumo' : 'no', fan: ron ? ron.fan : tsu ? tsu.fan : 0 }); // 每張等的牌：還剩幾張、能不能胡
       }
       c13[w]--;
     }
-    var r = { W: W, WR: WR, FW: FW, fan: W ? FW / W : 0, tiles: tiles }; // FW：能胡的張數 × 胡了幾番（聽牌的好壞）
+    var r = { W: W, WR: WR, FW: FW, fan: W ? FW / W : 0, tiles: tiles, detail: detail }; // FW：能胡的張數 × 胡了幾番（聽牌的好壞）
     if (memo) memo.set(key, r);
     return r;
   }
@@ -794,11 +800,17 @@ var AI = (function () {
     var maxFan = Math.max.apply(null, best.list.map(function (e) { return e.fan; }));
     return { vs: best.vs, uke: uke, tiles: ts, fan: maxFan, target: tops[0].e.name };
   }
+  // 聽的牌已經全部看得到了（剩 0 張）：列出來給你對照遊戲的糊牌提示
+  function deadWaits(c13, m, unseen) {
+    var r = [];
+    for (var w = 0; w < 34; w++) { if (unseen[w] || c13[w] >= 4) continue; c13[w]++; if (MJ.shanten(c13, m) === -1) r.push({ t: w, n: 0, how: 'dead', fan: 0 }); c13[w]--; }
+    return r;
+  }
   function validInfo(st, c13, m, unseen, defs, memo) {
     var s = MJ.shanten(c13, m);
     if (s === 0) {
       var vw = validWaits(st, c13, m, unseen, memo);
-      if (vw.WR > 0) return { vs: 0, uke: vw.W, q: vw.FW, win: vw.W, tiles: vw.tiles, fan: vw.fan, target: '聽牌', exact: true, s: s }; // 要有放槍也夠三番的牌才算聽好（只有自摸夠的，遊戲的糊牌提示會顯示不到三番）
+      if (vw.WR > 0) return { vs: 0, uke: vw.W, q: vw.FW, win: vw.W, tiles: vw.tiles, fan: vw.fan, target: '聽牌', exact: true, s: s, waits: vw.detail.concat(deadWaits(c13, m, unseen)) }; // 要有放槍也夠三番的牌才算聽好（只有自摸夠的，遊戲的糊牌提示會顯示不到三番）
       var o0 = oneStep(st, c13, m, unseen, memo, true); // 聽了但番不夠：換一張變成夠番的聽牌
       if (o0.U > 0) return { vs: 1, uke: o0.U, q: o0.Q, win: o0.win, tiles: o0.tiles, fan: o0.fan, target: '換聽湊番', exact: true, s: s };
     } else if (s === 1) {
@@ -816,7 +828,7 @@ var AI = (function () {
   // 一張候選牌的評估：c13＝打掉後的手牌
   function evalDiscard(st, c13, m, gp, danger, opts) {
     var vi = validInfo(st, c13, m, gp.unseen, opts.defs || liveDefs(st, c13, m), opts.memo || new Map());
-    var r = { vs: vi.vs, shanten: vi.vs, stdShanten: vi.s, uke: vi.uke, q: vi.q, win: vi.win, ukeTiles: vi.tiles, fan: vi.fan, dir: vi.target, dirFan: Math.round(vi.fan * 10) / 10, exact: !!vi.exact };
+    var r = { vs: vi.vs, shanten: vi.vs, stdShanten: vi.s, uke: vi.uke, q: vi.q, win: vi.win, waits: vi.waits || null, ukeTiles: vi.tiles, fan: vi.fan, dir: vi.target, dirFan: Math.round(vi.fan * 10) / 10, exact: !!vi.exact };
     r.wait = vi.vs === 0 ? vi.uke : 0;
     r.pWin = r.pFast = winProb(vi.vs, vi.uke, vi.vs === 0 ? vi.uke : 5 * gp.N / 123, gp, opts.T);
     r.avgFan = vi.fan; r.V = winValueEst(st, Math.max(3, vi.fan)); r.ev = r.pWin * r.V; r.f = 1; r.se = 0;
@@ -920,7 +932,7 @@ var AI = (function () {
     if (st.drawn != null || st.hand.length + 3 * m !== 13) return null;
     var c = MJ.toCounts(st.hand), unseen = unseenCounts(st);
     var vi = validInfo(st, c, m, unseen, liveDefs(st, c, m), new Map());
-    return { vs: vi.vs, uke: vi.uke, fan: vi.fan, tiles: vi.tiles || null };
+    return { vs: vi.vs, uke: vi.uke, fan: vi.fan, tiles: vi.tiles || null, waits: vi.waits || null };
   }
   function claimPlan(st) {
     var m = st.melds[0].length;
