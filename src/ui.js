@@ -235,8 +235,19 @@
   // 目前的建議（簡單模式顯示用）：discard＝輪到我打牌；claim＝等別人打牌（先算好吃碰）；none＝其他
   var ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' };
   // 這一局是不是已經棄胡（棄了就打安全牌到底，聽牌而且打的牌夠安全才回頭）
-  var FOLD = false;
-  function aiState() { var st = JSON.parse(JSON.stringify(S)); st.folded = FOLD; st.discN = DISCN.slice(); st.timeline = TL.slice(-60); return st; }
+  var FOLD = false, FOLDCTX = null; // FOLDCTX：棄胡那時的剩餘張數（之後剩餘張數反而變多＝已經是新的一局，棄胡自動取消）
+  // 開局約 70 張，每摸一張就少一張：照桌上已經打出、吃碰、補花的張數，剩餘張數至少還有這麼多（讀錯或還是上一局的數字時，不要因此以為快摸完了）
+  function wallFloor(st) {
+    var n = 0;
+    for (var s = 0; s < 4; s++) n += Math.max(DISCN[s] || 0, st.discards[s].length) + st.melds[s].length + (st.flowers[s] || 0);
+    return 60 - n;
+  }
+  function aiState() {
+    if (FOLD && FOLDCTX && S.wallLeft > FOLDCTX.wall + 6) { FOLD = false; FOLDCTX = null; addLog('看起來是新的一局：取消棄胡'); }
+    var st = JSON.parse(JSON.stringify(S)); st.folded = FOLD; st.discN = DISCN.slice(); st.timeline = TL.slice(-60);
+    if (st.wallLeft != null) st.wallLeft = Math.max(st.wallLeft, wallFloor(st));
+    return st;
+  }
   function analyze() {
     var all = S.hand.length + (S.drawn != null ? 1 : 0) + 3 * S.melds[0].length;
     if (all === 13 && S.drawn == null) { analyzeClaims(); return; }
@@ -365,7 +376,9 @@
   var TOPF = ['why', 'foldReason', 'riskOf', 'fastTile', 'fastDRisk', 'fanTie', 'qNote'];
   function stickTop(r) {
     var key = ADV.st ? handKeyOf(ADV.st) : '', rows = r.rows;
-    if (key === LOCK.key && LOCK.tile != null && rows[0] && rows[0].tile !== LOCK.tile) {
+    // 剛進入棄胡、回頭進攻、或棄胡被取消（新的一局）時，照這次算的，不沿用上一次
+    var flip = rows[0] && LOCK.top && ((LOCK.top.why === 'fold') !== (rows[0].why === 'fold'));
+    if (key === LOCK.key && LOCK.tile != null && rows[0] && rows[0].tile !== LOCK.tile && !flip) {
       var i = rows.findIndex(function (x) { return x.tile === LOCK.tile; });
       if (i > 0 && (!LOCK.soft || rows[i].vs <= rows[0].vs)) {
         var prev = rows.splice(i, 1)[0], src = LOCK.top || rows[0];
@@ -404,6 +417,7 @@
       if (r.tsumo.ok) h += '<div class="big good">可以自摸！' + r.tsumo.fan + ' 番（不含花），每家約付 ' + Math.round(r.tsumo.pay / 3) + '　' + r.tsumo.detail.list.map(function (x) { return x[0] + (x[2] > 1 ? '×' + x[2] : ''); }).join('、') + '</div>';
       else h += '<div class="big warn">牌已成形但只有 ' + r.tsumo.fan + ' 番，未到 3 番起糊</div>';
     }
+    var freshWhy = r.rows[0] ? r.rows[0].why : null; // 這次重算出來的（鎖住的舊建議不算）：決定要不要進入／取消棄胡
     stickTop(r);
     var top = r.rows[0];
     h += '<div class="big">建議打：' + tileHTML(top.tile, 'hl') + '<span class="sub">' + whyText(r) + '</span></div>';
@@ -418,7 +432,10 @@
     }
     h += '</div><p class="muted">打法：最快過三番。每張牌打掉後，算「離一副能胡三番以上的聽牌還差幾步」（有效向聽）和「摸到哪些牌會變快」（有效進張）。一向聽、聽牌時每種摸牌、打牌、胡牌都實際算番，不到三番的不算；更遠的時候看三番以上、跟吃碰合得來的牌型（門清、斷么、平和、風刻、碰碰和、混一色…）哪個最快。先比有效向聽，再比有效進張，一樣快才選番數高的。只有很危險時（有人聽牌機率 60% 以上、你還差兩步以上）才改打最安全的。吃碰也一樣：叫了變快才叫。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多快。</p>';
     $('#advice').innerHTML = h;
-    if (r.rows && r.rows[0] && ADV.st && handKeyOf(ADV.st) === handKeyOf(S)) { var tw = r.rows[0].why; if (tw === 'fold' && !FOLD) { FOLD = true; addLog('棄胡：之後打安全牌到這局結束'); } else if (tw === 'back' && FOLD) { FOLD = false; addLog('聽牌了、打的牌也夠安全：回頭進攻'); } }
+    if (r.rows && r.rows[0] && ADV.st && handKeyOf(ADV.st) === handKeyOf(S)) {
+      if (freshWhy === 'fold' && !FOLD) { FOLD = true; FOLDCTX = { wall: S.wallLeft }; addLog('棄胡：之後打安全牌到這局結束'); }
+      else if (freshWhy === 'back' && FOLD) { FOLD = false; FOLDCTX = null; addLog('聽牌了、打的牌也夠安全：回頭進攻'); }
+    }
     ADV.mode = 'discard'; ADV.r = r; renderSimpleAdvice();
   }
 
@@ -825,15 +842,25 @@
     }
     var wallUp = wall != null && wall > S.wallLeft + 6, seatChg = !!rec.seat && rec.seat.l - 27 !== S.seatWind && rec.seat.s - rec.seat.s2 > 0.05;
     var maxRiv = Math.max.apply(null, rec.rivers.map(function (l) { return l.length; }));
-    var newHand = hadPlay && (((wallUp || seatChg) && (diffSeats >= 2 || maxRiv <= 3)) || (wall != null && sRiv >= 8 && rivN <= 2 && diffSeats >= 3)); // 結算畫面也看不到牌河：要看得到剩餘牌數才算
+    // 手牌一下子換了大半（讀得很清楚的牌有 6 張以上是原本沒有的），牌河又幾乎是空的：多半是新的一局（剩餘張數一時讀不到也認得出來）
+    var jump = 0;
+    if (!rec.revealed && rec.hand.length >= 10 && S.hand.length >= 10) { // 原本就有一副手牌（剛開局手牌還沒收進來時不算）
+      var have = MJ.toCounts(S.hand.concat(S.drawn != null ? [S.drawn] : []));
+      rec.hand.concat(rec.drawn ? [rec.drawn] : []).forEach(function (c) { var l = lab(c); if (c.low || l == null) return; if (have[l] > 0) have[l]--; else jump++; });
+    }
+    var newHand = hadPlay && (((wallUp || seatChg) && (diffSeats >= 2 || maxRiv <= 3)) || (wall != null && sRiv >= 8 && rivN <= 2 && diffSeats >= 3) || (jump >= 6 && maxRiv <= 3)); // 結算畫面也看不到牌河：要看得到剩餘牌數才算
     if (newHand && stable('newhand', 1) >= 2) {
       handEndSummary();
       RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; OVR = newOvr();
       prevDealer = dealerSeen ? S.dealer : null; dealerSeen = false; firstTurn = null; streakPending = prevDealer != null; noBadgeN = 0;
       ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims;
       if (wall != null) ns.wallLeft = wall;
-      pendingDealer = true; FOLD = false; addLog('—— 新的一局 ——');
-    } else if (!newHand) stable('newhand', 0);
+      // 上一局的建議、鎖、棄胡都不要帶過來
+      FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMLOCK = { key: null, d: null };
+      ADV.r = null; ADV.pre = null; ADV.claim = null; ADV.claimKey = ''; jobId++; busy = false; // 上一局還在算的也不要了
+      pendingDealer = true; addLog('—— 新的一局 ——');
+    } else if (newHand && quiet) return rec; // 可能是新的一局：等下一張畫面確認，這張先不收（不要拿上一局的牌河、剩餘張數去算建議）
+    else stable('newhand', 0);
     var lows = 0;
     // 遊戲在問要不要吃碰槓胡：記下剛打出的那張、手牌哪幾張是亮的
     var hadQ = !!CLAIMQ, oldQ = CLAIMQ;
@@ -1151,14 +1178,14 @@
   if ($('#rotSel')) $('#rotSel').onchange = function () { if (stream) { chooseRotation(); simpleStatus(); } };
   if ($('#sVoice')) { $('#sVoice').checked = VOICE.on; $('#sVoice').onchange = function () { setVoice(this.checked); }; }
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
-  function resetGame() { FOLD = false; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
+  function resetGame() { FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
 
   // 給自動測試用
   window.MJDEBUG = {
     tileHTML: function (t, c) { return tileHTML(t, c); },
     loadImage: loadImageToFrame, recognizeAndApply: recognizeAndApply, liveStep: function () { return liveStep(); },
     vision: VISION, lastRec: function () { return lastRec; },
-    adv: function () { return ADV; }, claimQ: function () { return CLAIMQ; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
+    adv: function () { return ADV; }, fold: function () { return FOLD; }, busy: function () { return busy; }, claimQ: function () { return CLAIMQ; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
     state: function () { return S; }, log: function () { return LOG; }, setState: function (o) { S = o; renderState(); }, reset: function () { resetGame(); },
     simple: function () { simpleStatus(); }, frame: frame,
     testStream: function (st) { stream = st; video.srcObject = st; return video.play(); }, chooseRotation: function () { chooseRotation(); return rotDir; }
