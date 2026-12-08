@@ -94,7 +94,7 @@ body:not(.adv) .advOnly{display:none!important}
 </head>
 <body>
 <header class="advOnly">
-  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.08-1225</small></h1>
+  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.08-1250</small></h1>
   <div class="tabs">
     <button data-p="pGame" class="on">牌局＋建議</button>
     <button data-p="pRead">讀牌</button>
@@ -108,7 +108,7 @@ body:not(.adv) .advOnly{display:none!important}
   <div class="row">
     <button class="pri sGo" id="sStart">開始</button><label class="mini" style="margin-left:6px"><input type="checkbox" id="sVoice"> 語音提示</label>
     <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
-    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.08-1225</span>
+    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.08-1250</span>
     <button class="sm" id="sRecal">重新找牌桌</button><button class="sm" id="sMore">進階</button>
   </div>
   <div id="sAdvice"><div class="muted">還沒有建議</div></div>
@@ -2943,7 +2943,9 @@ var VISION = (function () {
     var d = seat == null || seat < 0 ? allowedDecision(r, r.other) : seatDecision(r, seat);
     if (d.action === 'pass') { speak('過', key); return; }
     var b = d.best;
-    speak(ACT[b.kind] + (b.discard != null ? '，打' + sayTile(b.discard) : ''), key);
+    // 吃：先說用手上哪兩張（只說數字，例如上家打五萬、用三萬四萬吃 →「三四吃」）
+    var use = b.kind === 'chi' && b.use ? b.use.slice().sort(function (x, y) { return x - y; }).map(function (t) { return NUMS[t % 9]; }).join('') : '';
+    speak(use + ACT[b.kind] + (b.discard != null ? '，打' + sayTile(b.discard) : ''), key);
   }
   function renderSimpleAdvice() {
     var sb = $('#sAdvice'); if (!sb) return;

@@ -554,7 +554,9 @@
     var d = seat == null || seat < 0 ? allowedDecision(r, r.other) : seatDecision(r, seat);
     if (d.action === 'pass') { speak('過', key); return; }
     var b = d.best;
-    speak(ACT[b.kind] + (b.discard != null ? '，打' + sayTile(b.discard) : ''), key);
+    // 吃：先說用手上哪兩張（只說數字，例如上家打五萬、用三萬四萬吃 →「三四吃」）
+    var use = b.kind === 'chi' && b.use ? b.use.slice().sort(function (x, y) { return x - y; }).map(function (t) { return NUMS[t % 9]; }).join('') : '';
+    speak(use + ACT[b.kind] + (b.discard != null ? '，打' + sayTile(b.discard) : ''), key);
   }
   function renderSimpleAdvice() {
     var sb = $('#sAdvice'); if (!sb) return;
