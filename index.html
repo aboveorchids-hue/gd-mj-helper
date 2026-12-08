@@ -94,7 +94,7 @@ body:not(.adv) .advOnly{display:none!important}
 </head>
 <body>
 <header class="advOnly">
-  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.08-1143</small></h1>
+  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.08-1157</small></h1>
   <div class="tabs">
     <button data-p="pGame" class="on">牌局＋建議</button>
     <button data-p="pRead">讀牌</button>
@@ -108,7 +108,7 @@ body:not(.adv) .advOnly{display:none!important}
   <div class="row">
     <button class="pri sGo" id="sStart">開始</button><label class="mini" style="margin-left:6px"><input type="checkbox" id="sVoice"> 語音提示</label>
     <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
-    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.08-1143</span>
+    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.08-1157</span>
     <button class="sm" id="sRecal">重新找牌桌</button><button class="sm" id="sMore">進階</button>
   </div>
   <div id="sAdvice"><div class="muted">還沒有建議</div></div>
@@ -237,7 +237,7 @@ body:not(.adv) .advOnly{display:none!important}
       <li><b>算番</b>：照你的番種表和五個原則（不重複計、不拆開重組、不重複組合、就高不就低、套算一次）。所有拆法都試一遍，取最高。</li>
       <li><b>進攻（最快過三番）</b>：每張牌打掉後，算離「能胡三番以上的聽牌」還差幾步（有效向聽），和摸到哪些牌會變快（有效進張）。一向聽、聽牌時每種摸牌、打牌、胡牌都實際算番，不到三番的不算；更遠時看三番以上、跟吃碰合得來的牌型（門清、斷么、平和、風刻、碰碰和、混一色…）哪個最快。照你的番數表，門前清就有 3 番，所以沒吃碰時任何聽牌都夠番。</li>
       <li><b>防守</b>：每家推測幾百種「他如果聽牌了，手上可能是什麼牌」（從還沒看到的牌抽，配合他的吃碰），用遊戲的算番規則算，胡不到三番的不算；他打過的牌附近比較不會有，他剛打掉的牌、他上次打牌後別人打出來他沒胡的牌，幾乎不會是他在等的。得到每家大概聽哪些牌、胡了約幾番，算出每張牌的放槍率和放槍要賠多少。聽牌機率看他打過幾張（被吃碰走的也算）、吃碰幾組、牌剩多少。<b>棄胡</b>：還差 2 向聽、剩 36 張以下；還差 3 向聽以上、剩 48 張以下；或有人很危險（聽牌機率×牌的大小，做大牌的提早算危險）而你還差 2 向聽以上 → 打放槍賠最少的牌、不吃碰，一路到這局結束；只有摸到聽牌（3 番以上）而且要打的牌夠安全才回頭。<b>1 向聽</b>（剩 36 張以下或有人很危險）、<b>聽牌</b>時，要打的牌太危險就改打安全一點的。</li>
-      <li><b>建議</b>：先比有效向聽，再比有效進張，一樣快才選番數高的。吃碰也一樣：叫了（再打最好的一張）有效向聽變少才叫；槓不會變慢就槓；能胡一定胡。</li>
+      <li><b>建議</b>：先比有效向聽（少的優先）。一樣向聽時：聽牌和一向聽比「進張 × 聽牌後能胡幾張 × 番數」（就是接下來能贏到的番數：兩面比坎張好、番大的比較值），離聽牌更遠的比有效進張、一樣才選番數高的。吃碰也一樣：叫了（再打最好的一張）有效向聽變少才叫；上家的牌只能吃、碰；槓不會變慢就槓；能胡一定胡。</li>
     </ul>
     <h3>目前的限制</h3>
     <ul class="steps">
@@ -1535,14 +1535,14 @@ var AI = (function () {
       }
       c13[w]--;
     }
-    var r = { W: W, WR: WR, fan: W ? FW / W : 0, tiles: tiles };
+    var r = { W: W, WR: WR, FW: FW, fan: W ? FW / W : 0, tiles: tiles }; // FW：能胡的張數 × 胡了幾番（聽牌的好壞）
     if (memo) memo.set(key, r);
     return r;
   }
   // 摸一張、打一張就能變成夠三番的聽牌：哪些牌摸到有用（all：連不會讓一般向聽變少的牌也試，聽牌但番不夠時用）
   function oneStep(st, c13, m, unseen, memo, all) {
     var key = 'o' + (all ? 1 : 0) + c13.join(''), hit = memo && memo.get(key); if (hit) return hit;
-    var U = 0, FU = 0, tiles = [];
+    var U = 0, Q = 0, WW = 0, tiles = [];
     for (var x = 0; x < 34; x++) {
       var u = unseen[x]; if (!u || c13[x] >= 4) continue;
       c13[x]++;
@@ -1551,14 +1551,16 @@ var AI = (function () {
         for (var d = 0; d < 34; d++) {
           if (!c13[d] || d === x) continue;
           c13[d]--;
-          if (MJ.shanten(c13, m) === 0) { var vw = validWaits(st, c13, m, unseen, memo); if (vw.WR > 0 && (!best || vw.W > best.W || (vw.W === best.W && vw.fan > best.fan))) best = vw; }
+          // 摸到這張後聽哪一種：「能胡的張數 × 番數」最多的
+          if (MJ.shanten(c13, m) === 0) { var vw = validWaits(st, c13, m, unseen, memo); if (vw.WR > 0 && (!best || vw.FW > best.FW || (vw.FW === best.FW && vw.W > best.W))) best = vw; }
           c13[d]++;
         }
-        if (best) { U += u; FU += u * best.fan; tiles.push(x); }
+        if (best) { U += u; Q += u * best.FW; WW += u * best.W; tiles.push(x); }
       }
       c13[x]--;
     }
-    var r = { U: U, fan: U ? FU / U : 0, tiles: tiles };
+    // Q：每張能聽牌的牌「剩幾張 × 聽牌後的（能胡張數×番數）」加起來 ≈ 進張 × 聽牌後平均能胡幾張 × 平均幾番
+    var r = { U: U, Q: Q, win: U ? WW / U : 0, fan: WW ? Q / WW : 0, tiles: tiles };
     if (memo) memo.set(key, r);
     return r;
   }
@@ -1589,23 +1591,25 @@ var AI = (function () {
     var s = MJ.shanten(c13, m);
     if (s === 0) {
       var vw = validWaits(st, c13, m, unseen, memo);
-      if (vw.WR > 0) return { vs: 0, uke: vw.W, tiles: vw.tiles, fan: vw.fan, target: '聽牌', exact: true, s: s }; // 要有放槍也夠三番的牌才算聽好（只有自摸夠的，遊戲的糊牌提示會顯示不到三番）
+      if (vw.WR > 0) return { vs: 0, uke: vw.W, q: vw.FW, win: vw.W, tiles: vw.tiles, fan: vw.fan, target: '聽牌', exact: true, s: s }; // 要有放槍也夠三番的牌才算聽好（只有自摸夠的，遊戲的糊牌提示會顯示不到三番）
       var o0 = oneStep(st, c13, m, unseen, memo, true); // 聽了但番不夠：換一張變成夠番的聽牌
-      if (o0.U > 0) return { vs: 1, uke: o0.U, tiles: o0.tiles, fan: o0.fan, target: '換聽湊番', exact: true, s: s };
+      if (o0.U > 0) return { vs: 1, uke: o0.U, q: o0.Q, win: o0.win, tiles: o0.tiles, fan: o0.fan, target: '換聽湊番', exact: true, s: s };
     } else if (s === 1) {
       var o1 = oneStep(st, c13, m, unseen, memo, false);
-      if (o1.U > 0) return { vs: 1, uke: o1.U, tiles: o1.tiles, fan: o1.fan, target: '一向聽', exact: true, s: s };
+      if (o1.U > 0) return { vs: 1, uke: o1.U, q: o1.Q, win: o1.win, tiles: o1.tiles, fan: o1.fan, target: '一向聽', exact: true, s: s };
     }
     var dv = dirValid(st, c13, m, unseen, defs);
     dv.vs = Math.max(dv.vs, s <= 1 ? 2 : s); dv.s = s;
     return dv;
   }
-  // 排序用：有效向聽少 → 有效進張多 → 番數高 → 比較沒用的牌先打
-  function speedScore(r) { return -r.vs * 10000 + r.uke * 10 + Math.min(99, r.fan) * 0.05 - (r.keep || 0) * 0.001; }
+  // 排序用：有效向聽少的優先。一樣向聽時：聽牌和一向聽比 q（進張 × 聽牌後能胡幾張 × 番數，就是接下來能贏到的番數），
+  // 離聽牌更遠的比有效進張、再比番數；最後比較沒用的牌先打
+  function rankKey(r) { return -r.vs * 1e7 + (r.q != null ? r.q : r.uke * 10 + Math.min(99, r.fan || 0) * 0.05); }
+  function speedScore(r) { return rankKey(r) - (r.keep || 0) * 0.001; }
   // 一張候選牌的評估：c13＝打掉後的手牌
   function evalDiscard(st, c13, m, gp, danger, opts) {
     var vi = validInfo(st, c13, m, gp.unseen, opts.defs || liveDefs(st, c13, m), opts.memo || new Map());
-    var r = { vs: vi.vs, shanten: vi.vs, stdShanten: vi.s, uke: vi.uke, ukeTiles: vi.tiles, fan: vi.fan, dir: vi.target, dirFan: Math.round(vi.fan * 10) / 10, exact: !!vi.exact };
+    var r = { vs: vi.vs, shanten: vi.vs, stdShanten: vi.s, uke: vi.uke, q: vi.q, win: vi.win, ukeTiles: vi.tiles, fan: vi.fan, dir: vi.target, dirFan: Math.round(vi.fan * 10) / 10, exact: !!vi.exact };
     r.wait = vi.vs === 0 ? vi.uke : 0;
     r.pWin = r.pFast = winProb(vi.vs, vi.uke, vi.vs === 0 ? vi.uke : 5 * gp.N / 123, gp, opts.T);
     r.avgFan = vi.fan; r.V = winValueEst(st, Math.max(3, vi.fan)); r.ev = r.pWin * r.V; r.f = 1; r.se = 0;
@@ -1686,8 +1690,9 @@ var AI = (function () {
     var top = rows[0];
     top.why = why === 'fast' ? (top.tile === fast.tile ? 'fast' : 'safe') : why;
     top.foldReason = reason; top.riskOf = fast.pDeal; top.fastTile = fast.tile; top.fastDRisk = dr(fast);
-    rows.forEach(function (r) { r.close = r !== top && top.why === 'fast' && r.vs === top.vs && r.uke >= top.uke * 0.9; });
-    top.fanTie = rows.some(function (r) { return r !== top && r.vs === top.vs && r.uke === top.uke && r.fan < top.fan; });
+    rows.forEach(function (r) { r.close = r !== top && top.why === 'fast' && r.vs === top.vs && (top.q != null && r.q != null ? r.q >= top.q * 0.9 : r.uke >= top.uke * 0.9); });
+    top.fanTie = top.q == null && rows.some(function (r) { return r !== top && r.vs === top.vs && r.uke === top.uke && r.fan < top.fan; });
+    top.qNote = top.why === 'fast' && top.q != null && rows.some(function (r) { return r !== top && r.vs === top.vs && r.uke > top.uke + 0.5; }); // 進張不是最多，但聽牌後比較好胡或番比較大
     return rows;
   }
   // 先算出要算哪些牌、大概多重，讓多個背景執行緒平均分工
@@ -1788,7 +1793,7 @@ var AI = (function () {
         if (u.kind === 'kong') r = evalDiscard(s2, c2, m + 1, g2, d2, { open: true, tp: tp2, T: g2.T + 1, extraFan: 1 });
         else { c2[u.d]--; r = evalDiscard(s2, c2, m + 1, g2, d2, { open: true, tp: tp2 }); }
       }
-      out.push({ key: u.key, ev: r.ev, pWin: r.pWin, pFast: r.pFast, f: r.f, avgFan: r.avgFan, shanten: r.shanten, uke: r.uke, se: r.se || 0, dir: r.dir, dirFan: r.dirFan, vs: r.vs, fan: r.fan });
+      out.push({ key: u.key, ev: r.ev, pWin: r.pWin, pFast: r.pFast, f: r.f, avgFan: r.avgFan, shanten: r.shanten, uke: r.uke, q: r.q, win: r.win, se: r.se || 0, dir: r.dir, dirFan: r.dirFan, vs: r.vs, fan: r.fan });
     });
     return out;
   }
@@ -1803,22 +1808,22 @@ var AI = (function () {
   // 把結果整理成「每張牌：要不要叫、叫了打哪張」；分數跟打牌建議用同一套（最快聽牌＋危險時防守＋番不夠時湊番）
   function claimSummary(st, plan, res) {
     var m = st.melds[0].length, danger = dangerTable(st), gp = gameParams(st, danger);
-    var key = function (x) { return -x.vs * 10000 + x.uke * 10 + Math.min(99, x.fan || 0) * 0.05; };
+    var key = rankKey; // 跟打牌建議同一套比法
     return plan.tiles.map(function (e) {
       var row = { tile: e.tile, ron: e.ron, opts: [], pass: null, best: null, action: 'pass', close: false };
       var p = res['p' + e.tile];
-      if (p) row.pass = { vs: p.vs, uke: p.uke, fan: p.fan, pWin: p.pWin, ev: p.ev, score: key(p) };
+      if (p) row.pass = { vs: p.vs, uke: p.uke, q: p.q, win: p.win, fan: p.fan, pWin: p.pWin, ev: p.ev, score: key(p) };
       e.opts.forEach(function (o, oi) {
         var x = { kind: o.kind, use: o.use, meld: o.meld, skip: !!o.skip, minS: o.minS };
         if (o.kind === 'kong') {
           var k = res['k' + e.tile + '_' + oi];
-          if (k) { x.vs = k.vs; x.uke = k.uke; x.fan = k.fan; x.pWin = k.pWin; x.score = key(k); }
+          if (k) { x.vs = k.vs; x.uke = k.uke; x.q = k.q; x.win = k.win; x.fan = k.fan; x.pWin = k.pWin; x.score = key(k); }
         } else if (!o.skip) {
           var s2 = afterClaim(st, o), d2 = dangerTable(s2, danger);
           (o.cands || []).forEach(function (cd) {
             var r = res['c' + e.tile + '_' + oi + '_' + cd.d]; if (!r) return;
             var sc = key(r) - 0.001 * keepValue(MJ.toCounts(s2.hand), cd.d, s2);
-            if (x.score == null || sc > x.score) { x.score = sc; x.vs = r.vs; x.uke = r.uke; x.fan = r.fan; x.pWin = r.pWin; x.discard = cd.d; x.pDeal = d2.perTile[cd.d].p; x.shanten = r.vs; }
+            if (x.score == null || sc > x.score) { x.score = sc; x.vs = r.vs; x.uke = r.uke; x.q = r.q; x.win = r.win; x.fan = r.fan; x.pWin = r.pWin; x.discard = cd.d; x.pDeal = d2.perTile[cd.d].p; x.shanten = r.vs; }
           });
         }
         row.opts.push(x);
@@ -2733,7 +2738,7 @@ var VISION = (function () {
   // 只有你自己改了牌、按了重算，或手上的牌真的變了，才換。剛吃碰完先拿「叫的時候說的然後打哪張」（soft：一樣快才留著）
   var LOCK = { key: '', tile: null, top: null, soft: false };
   function handKeyOf(st) { return JSON.stringify([st.hand.slice().sort(function (a, b) { return a - b; }), st.drawn, st.melds[0]]); }
-  var TOPF = ['why', 'foldReason', 'riskOf', 'fastTile', 'fastDRisk', 'fanTie'];
+  var TOPF = ['why', 'foldReason', 'riskOf', 'fastTile', 'fastDRisk', 'fanTie', 'qNote'];
   function stickTop(r) {
     var key = ADV.st ? handKeyOf(ADV.st) : '', rows = r.rows;
     if (key === LOCK.key && LOCK.tile != null && rows[0] && rows[0].tile !== LOCK.tile) {
@@ -2752,7 +2757,9 @@ var VISION = (function () {
   function threatSeat(d) { var s = 1; for (var q = 2; q <= 3; q++) if ((d.opp[q].threat || d.opp[q].tenpai) > (d.opp[s].threat || d.opp[s].tenpai)) s = q; return s; }
   function whyText(r) { // 這次為什麼這樣打（最快過三番）
     var top = r.rows[0], u = Math.round(top.uke), f = Math.round(top.fan * 10) / 10;
-    var sh = top.vs === 0 ? '打了就聽牌，能胡三番以上的有 ' + u + ' 張' : '打了 ' + top.vs + ' 向聽，有效進張 ' + u + ' 張';
+    var sh = top.vs === 0 ? '打了就聽牌，能胡三番以上的有 ' + u + ' 張'
+      : top.vs === 1 && top.win != null ? '打了 1 向聽，有效進張 ' + u + ' 張，聽牌後平均能胡 ' + Math.round(top.win) + ' 張'
+      : '打了 ' + top.vs + ' 向聽，有效進張 ' + u + ' 張';
     var s = threatSeat(r.danger), o = r.danger.opp[s];
     var bv = Math.min.apply(null, r.rows.map(function (x) { return x.vs; }));
     var who = o.fan >= 12 && o.tenpai < 0.6 ? SEATS[s] + '可能在做大牌（約 ' + o.fan + ' 番、聽牌約 ' + pct(o.tenpai) + '）' : SEATS[s] + '很可能聽牌了（約 ' + pct(o.tenpai) + (o.fan >= 12 ? '、約 ' + o.fan + ' 番' : '') + '）';
@@ -2763,8 +2770,8 @@ var VISION = (function () {
     if (top.why === 'back') return '回頭進攻：聽牌了，而且這張夠安全（放槍約 ' + pct(top.pDeal) + '）・' + sh;
     if (top.why === 'risky') return '這張比較危險就不打：最快的打法要打 ' + MJ.tname(top.fastTile) + '（放槍約 ' + pct(top.riskOf) + '），改打安全一點的（約 ' + pct(top.pDeal) + '）・' + sh;
     if (top.why === 'safe') return '防守：' + who + '，先打安全的・' + sh;
-    var tg = top.vs === 0 ? '胡了約 ' + f + ' 番' : top.dir === '一向聽' || top.dir === '換聽湊番' ? '聽牌後約 ' + f + ' 番' : '目標 ' + top.dir + '（約 ' + f + ' 番）';
-    return '最快過三番：' + sh + '・' + tg + (top.fanTie ? '・一樣快，選番數高的' : '');
+    var tg = top.vs === 0 ? '胡了約 ' + f + ' 番' : top.dir === '一向聽' || top.dir === '換聽湊番' ? (top.win != null ? '約 ' : '聽牌後約 ') + f + ' 番' : '目標 ' + top.dir + '（約 ' + f + ' 番）';
+    return '最快過三番：' + sh + '・' + tg + (top.fanTie ? '・一樣快，選番數高的' : '') + (top.qNote ? '・進張不是最多，但聽牌後比較好胡或番比較大' : '');
   }
   function showAdvice(r, cores, ms) {
     if (r.error) { $('#advice').innerHTML = '<p class="warn">' + r.error + '</p>'; ADV.mode = 'none'; ADV.msg = r.error; renderSimpleAdvice(); return; }
@@ -2776,9 +2783,9 @@ var VISION = (function () {
     stickTop(r);
     var top = r.rows[0];
     h += '<div class="big">建議打：' + tileHTML(top.tile, 'hl') + '<span class="sub">' + whyText(r) + '</span></div>';
-    h += '<table class="adv"><tr><th>打</th><th>有效向聽</th><th>有效進張</th><th>目標</th><th>約幾番</th><th>胡牌機率（估）</th><th>放槍率</th></tr>';
+    h += '<table class="adv"><tr><th>打</th><th>有效向聽</th><th>有效進張</th><th>聽牌後能胡</th><th>目標</th><th>約幾番</th><th>胡牌機率（估）</th><th>放槍率</th></tr>';
     r.rows.forEach(function (x, i) {
-      h += '<tr class="' + (i === 0 ? 'best' : '') + '"><td>' + tileHTML(x.tile, 'smt') + '</td><td>' + x.vs + (x.stdShanten !== x.vs ? ' <span class="mini">（一般 ' + x.stdShanten + '）</span>' : '') + '</td><td title="' + x.ukeTiles.map(MJ.tname).join(' ') + '">' + (Math.round(x.uke * 10) / 10) + '</td><td>' + (x.dir || '—') + '</td><td>' + (x.fan ? Math.round(x.fan * 10) / 10 : '—') + '</td><td>' + pct(x.pWin) + '</td><td class="' + (x.pDeal > 0.08 ? 'warn' : '') + '">' + pct(x.pDeal) + '</td></tr>';
+      h += '<tr class="' + (i === 0 ? 'best' : '') + '"><td>' + tileHTML(x.tile, 'smt') + '</td><td>' + x.vs + (x.stdShanten !== x.vs ? ' <span class="mini">（一般 ' + x.stdShanten + '）</span>' : '') + '</td><td title="' + x.ukeTiles.map(MJ.tname).join(' ') + '">' + (Math.round(x.uke * 10) / 10) + '</td><td>' + (x.vs === 0 ? Math.round(x.uke) + ' 張' : x.win != null ? '平均 ' + Math.round(x.win * 10) / 10 + ' 張' : '—') + '</td><td>' + (x.dir || '—') + '</td><td>' + (x.fan ? Math.round(x.fan * 10) / 10 : '—') + '</td><td>' + pct(x.pWin) + '</td><td class="' + (x.pDeal > 0.08 ? 'warn' : '') + '">' + pct(x.pDeal) + '</td></tr>';
     });
     h += '</table><div class="opp">';
     for (var s = 1; s <= 3; s++) {

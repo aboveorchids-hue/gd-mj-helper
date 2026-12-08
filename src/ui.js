@@ -362,7 +362,7 @@
   // 只有你自己改了牌、按了重算，或手上的牌真的變了，才換。剛吃碰完先拿「叫的時候說的然後打哪張」（soft：一樣快才留著）
   var LOCK = { key: '', tile: null, top: null, soft: false };
   function handKeyOf(st) { return JSON.stringify([st.hand.slice().sort(function (a, b) { return a - b; }), st.drawn, st.melds[0]]); }
-  var TOPF = ['why', 'foldReason', 'riskOf', 'fastTile', 'fastDRisk', 'fanTie'];
+  var TOPF = ['why', 'foldReason', 'riskOf', 'fastTile', 'fastDRisk', 'fanTie', 'qNote'];
   function stickTop(r) {
     var key = ADV.st ? handKeyOf(ADV.st) : '', rows = r.rows;
     if (key === LOCK.key && LOCK.tile != null && rows[0] && rows[0].tile !== LOCK.tile) {
@@ -381,7 +381,9 @@
   function threatSeat(d) { var s = 1; for (var q = 2; q <= 3; q++) if ((d.opp[q].threat || d.opp[q].tenpai) > (d.opp[s].threat || d.opp[s].tenpai)) s = q; return s; }
   function whyText(r) { // 這次為什麼這樣打（最快過三番）
     var top = r.rows[0], u = Math.round(top.uke), f = Math.round(top.fan * 10) / 10;
-    var sh = top.vs === 0 ? '打了就聽牌，能胡三番以上的有 ' + u + ' 張' : '打了 ' + top.vs + ' 向聽，有效進張 ' + u + ' 張';
+    var sh = top.vs === 0 ? '打了就聽牌，能胡三番以上的有 ' + u + ' 張'
+      : top.vs === 1 && top.win != null ? '打了 1 向聽，有效進張 ' + u + ' 張，聽牌後平均能胡 ' + Math.round(top.win) + ' 張'
+      : '打了 ' + top.vs + ' 向聽，有效進張 ' + u + ' 張';
     var s = threatSeat(r.danger), o = r.danger.opp[s];
     var bv = Math.min.apply(null, r.rows.map(function (x) { return x.vs; }));
     var who = o.fan >= 12 && o.tenpai < 0.6 ? SEATS[s] + '可能在做大牌（約 ' + o.fan + ' 番、聽牌約 ' + pct(o.tenpai) + '）' : SEATS[s] + '很可能聽牌了（約 ' + pct(o.tenpai) + (o.fan >= 12 ? '、約 ' + o.fan + ' 番' : '') + '）';
@@ -392,8 +394,8 @@
     if (top.why === 'back') return '回頭進攻：聽牌了，而且這張夠安全（放槍約 ' + pct(top.pDeal) + '）・' + sh;
     if (top.why === 'risky') return '這張比較危險就不打：最快的打法要打 ' + MJ.tname(top.fastTile) + '（放槍約 ' + pct(top.riskOf) + '），改打安全一點的（約 ' + pct(top.pDeal) + '）・' + sh;
     if (top.why === 'safe') return '防守：' + who + '，先打安全的・' + sh;
-    var tg = top.vs === 0 ? '胡了約 ' + f + ' 番' : top.dir === '一向聽' || top.dir === '換聽湊番' ? '聽牌後約 ' + f + ' 番' : '目標 ' + top.dir + '（約 ' + f + ' 番）';
-    return '最快過三番：' + sh + '・' + tg + (top.fanTie ? '・一樣快，選番數高的' : '');
+    var tg = top.vs === 0 ? '胡了約 ' + f + ' 番' : top.dir === '一向聽' || top.dir === '換聽湊番' ? (top.win != null ? '約 ' : '聽牌後約 ') + f + ' 番' : '目標 ' + top.dir + '（約 ' + f + ' 番）';
+    return '最快過三番：' + sh + '・' + tg + (top.fanTie ? '・一樣快，選番數高的' : '') + (top.qNote ? '・進張不是最多，但聽牌後比較好胡或番比較大' : '');
   }
   function showAdvice(r, cores, ms) {
     if (r.error) { $('#advice').innerHTML = '<p class="warn">' + r.error + '</p>'; ADV.mode = 'none'; ADV.msg = r.error; renderSimpleAdvice(); return; }
@@ -405,9 +407,9 @@
     stickTop(r);
     var top = r.rows[0];
     h += '<div class="big">建議打：' + tileHTML(top.tile, 'hl') + '<span class="sub">' + whyText(r) + '</span></div>';
-    h += '<table class="adv"><tr><th>打</th><th>有效向聽</th><th>有效進張</th><th>目標</th><th>約幾番</th><th>胡牌機率（估）</th><th>放槍率</th></tr>';
+    h += '<table class="adv"><tr><th>打</th><th>有效向聽</th><th>有效進張</th><th>聽牌後能胡</th><th>目標</th><th>約幾番</th><th>胡牌機率（估）</th><th>放槍率</th></tr>';
     r.rows.forEach(function (x, i) {
-      h += '<tr class="' + (i === 0 ? 'best' : '') + '"><td>' + tileHTML(x.tile, 'smt') + '</td><td>' + x.vs + (x.stdShanten !== x.vs ? ' <span class="mini">（一般 ' + x.stdShanten + '）</span>' : '') + '</td><td title="' + x.ukeTiles.map(MJ.tname).join(' ') + '">' + (Math.round(x.uke * 10) / 10) + '</td><td>' + (x.dir || '—') + '</td><td>' + (x.fan ? Math.round(x.fan * 10) / 10 : '—') + '</td><td>' + pct(x.pWin) + '</td><td class="' + (x.pDeal > 0.08 ? 'warn' : '') + '">' + pct(x.pDeal) + '</td></tr>';
+      h += '<tr class="' + (i === 0 ? 'best' : '') + '"><td>' + tileHTML(x.tile, 'smt') + '</td><td>' + x.vs + (x.stdShanten !== x.vs ? ' <span class="mini">（一般 ' + x.stdShanten + '）</span>' : '') + '</td><td title="' + x.ukeTiles.map(MJ.tname).join(' ') + '">' + (Math.round(x.uke * 10) / 10) + '</td><td>' + (x.vs === 0 ? Math.round(x.uke) + ' 張' : x.win != null ? '平均 ' + Math.round(x.win * 10) / 10 + ' 張' : '—') + '</td><td>' + (x.dir || '—') + '</td><td>' + (x.fan ? Math.round(x.fan * 10) / 10 : '—') + '</td><td>' + pct(x.pWin) + '</td><td class="' + (x.pDeal > 0.08 ? 'warn' : '') + '">' + pct(x.pDeal) + '</td></tr>';
     });
     h += '</table><div class="opp">';
     for (var s = 1; s <= 3; s++) {
