@@ -909,6 +909,14 @@ var AI = (function () {
 
   // ---------- 別人打牌時：要不要糊／槓／碰／吃 ----------
   // 在「等別人打牌」（暗牌＋副露 = 13 張、沒有摸牌）時先算好：每張可能被打出來的牌，叫了值多少、不叫值多少
+  // 等別人打牌時：手上這 13 張離「能胡三番以上的聽牌」還差幾步（有效向聽）、有效進張幾張
+  function handStatus(st) {
+    var m = st.melds[0].length;
+    if (st.drawn != null || st.hand.length + 3 * m !== 13) return null;
+    var c = MJ.toCounts(st.hand), unseen = unseenCounts(st);
+    var vi = validInfo(st, c, m, unseen, liveDefs(st, c, m), new Map());
+    return { vs: vi.vs, uke: vi.uke, fan: vi.fan, tiles: vi.tiles || null };
+  }
   function claimPlan(st) {
     var m = st.melds[0].length;
     if (st.drawn != null || st.hand.length + 3 * m !== 13) return null;
@@ -1031,14 +1039,14 @@ var AI = (function () {
         var go = b.kind === 'kong' ? b.vs <= pv : b.vs < pv;
         return { action: go ? b.kind : 'pass', best: b, close: false };
       }
-      row.up = decide(row.opts);
+      row.up = decide(row.opts.filter(function (x) { return x.kind !== 'kong'; })); // 上家打的：只能吃、碰（這個遊戲不能槓上家的牌）
       row.other = decide(row.opts.filter(function (x) { return x.kind !== 'chi'; }));
       row.best = row.up.best; row.close = row.up.close;
       row.action = e.ron && e.ron.ok ? 'ron' : row.up.action;
       return row;
     });
   }
-  return { tableCounts: tableCounts, advise: advise, directions: directions, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
+  return { handStatus: handStatus, tableCounts: tableCounts, advise: advise, directions: directions, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
     claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, afterClaim: afterClaim, winProb: winProb, gameParams: gameParams };
 })();
 if (typeof module !== 'undefined') module.exports = AI;

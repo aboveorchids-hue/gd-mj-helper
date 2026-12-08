@@ -468,6 +468,20 @@ var VISION = (function () {
     return null;
   }
 
+  // 定期檢查牌桌位置有沒有跑掉（遊戲視窗被移動或縮放了一點：舊位置還勉強對得上，平常不會自己發現，牌卻會讀錯）。
+  // 用最近一張畫面重新找；新位置要讀得比舊位置好（有把握的手牌比較多、讀得到牌數），而且連續兩次都找到同一個新位置才換
+  var DRIFT = null;
+  function readScore() { var o = {}; readHand(o); return o.hand.filter(function (c) { return !c.low; }).length + (o.handCountOK ? 2 : 0) + (readWall() != null ? 2 : 0); }
+  function recheck() {
+    if (!G.ok || !IMG) return false;
+    var g = calibrate(); if (!g) { DRIFT = null; return false; }
+    var d = Math.max(Math.abs(g.ox - G.ox), Math.abs(g.oy - G.oy), Math.abs(g.s - G.s) * 1000);
+    if (d < 8) { DRIFT = null; return false; }
+    var kg = G, qc = readScore(); G = g; var qg = readScore(), sure = readWall() != null || readRound() != null; G = kg;
+    if (!sure || qg <= qc) { DRIFT = null; return false; }
+    if (DRIFT && Math.abs(DRIFT.ox - g.ox) < 4 && Math.abs(DRIFT.oy - g.oy) < 4 && Math.abs(DRIFT.s - g.s) < 0.004) { G = g; DRIFT = null; return true; }
+    DRIFT = g; return false;
+  }
   function read(img, opt) {
     IMG = img;
     var out = { ok: false };
@@ -500,7 +514,7 @@ var VISION = (function () {
   }
   function isFeltAt(gx, gy) { if (!IMG) return false; var n = 0; for (var a = -2; a <= 2; a++) if (isFeltD(at(px(gx + a * 8), py(gy)))) n++; return n >= 3; }
   return {
-    read: read, feat: function (x, y, w, h, rot, sub) { return feat(x, y, w, h, rot, sub); }, match: match, slots: SL, slot: function (k) { return SLK[k]; },
+    recheck: recheck, read: read, feat: function (x, y, w, h, rot, sub) { return feat(x, y, w, h, rot, sub); }, match: match, slots: SL, slot: function (k) { return SLK[k]; },
     geo: function () { return G; }, setGeo: function (g) { G = g; }, setImage: function (img) { IMG = img; }, calibrate: function () { return calibrate(); },
     addTemplate: addTemplate, labels: LABELS, templates: T, rot: ROT
   };

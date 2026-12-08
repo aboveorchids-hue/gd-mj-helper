@@ -422,7 +422,19 @@
 
   // ---------- 簡單模式的建議：大字大牌，一眼看得到 ----------
   var CLAIMQ = null, LASTD = null, SELFQ = null, MISLOG = {}; // CLAIMQ：遊戲正在問要不要吃碰（手牌變暗，亮著的是要用到的牌）；LASTD：剛剛誰打了什麼
-  function seatDecision(r, s) { return s === 3 ? r.up : r.other; }
+  function seatDecision(r, s) { return allowedDecision(r, s === 3 ? r.up : r.other); }
+  // 遊戲正在問這張：只建議遊戲有亮的按鈕（例如沒亮「槓」就不說槓）
+  function allowedDecision(r, d) {
+    var q = gameAsking(r.tile);
+    if (!q || !d || d.action === 'pass' || d.action === 'ron') return d;
+    var ok = { chi: q.opts.chi, pon: q.opts.pon, kong: q.opts.kong };
+    if (!ok.chi && !ok.pon && !ok.kong) return d; // 按鈕都沒讀到：不知道，照算的
+    if (ok[d.action]) return d;
+    var cand = r.opts.filter(function (x) { return x.score != null && ok[x.kind]; }).sort(function (a, b) { return b.score - a.score; })[0];
+    if (!cand || !r.pass) return { action: 'pass', best: cand || null, close: false };
+    var go = cand.kind === 'kong' ? cand.vs <= r.pass.vs : cand.vs < r.pass.vs;
+    return { action: go ? cand.kind : 'pass', best: cand, close: false };
+  }
   // 能不能胡：遊戲有跳出按鈕時聽遊戲的（遊戲算番一定對）；沒有時才用小助手自己算的
   function gameAsking(t) { return CLAIMQ && CLAIMQ.t === t && Date.now() - CLAIMQ.at < 15000 ? CLAIMQ : null; }
   // 'yes' 可以胡；'check' 遊戲好像亮了糊，但讀到的手牌湊不成胡（多半是有一邊讀錯）；'no'
@@ -459,7 +471,7 @@
     checkRonMismatch(r);
     if (ronOK(r)) return '<div class="banner ron">' + who + ' ' + t + '<span class="bw">胡！</span><span class="bs">' + (r.ron && r.ron.ok ? r.ron.fan + ' 番' : '遊戲說可以胡') + '</span></div>';
     if (ronState(r) === 'check') return '<div class="banner wait">' + who + ' ' + t + '<span class="bw">糊？</span><span class="bs">遊戲好像可以糊，但小助手讀到的手牌胡不了：請看遊戲的「糊」有沒有亮</span></div>';
-    var d = seat == null || seat < 0 ? r.other : seatDecision(r, seat); // 不知道誰打的、或不是上家打的：只能碰槓
+    var d = seat == null || seat < 0 ? allowedDecision(r, r.other) : seatDecision(r, seat); // 不知道誰打的、或不是上家打的：只能碰槓
     if (!r.pass && r.opts.some(function (x) { return !x.skip; })) return '<div class="banner wait">' + who + ' ' + t + '<span class="bs">還在算…</span></div>';
     // 遊戲還在問同一張：第一次說的就不改（中途重算不換說法）
     var qk = CLAIMQ ? [CLAIMQ.s, CLAIMQ.t, CLAIMQ.at, r.tile, seat].join('|') : null;
@@ -537,7 +549,7 @@
     if (ronOK(r)) { speak('胡！', key); return; }
     if (ronState(r) === 'check') { speak('看一下能不能胡', key); return; }
     if (!r.pass && r.opts.some(function (x) { return !x.skip; })) return; // 還在算
-    var d = seat == null || seat < 0 ? r.other : seatDecision(r, seat);
+    var d = seat == null || seat < 0 ? allowedDecision(r, r.other) : seatDecision(r, seat);
     if (d.action === 'pass') { speak('過', key); return; }
     var b = d.best;
     speak(ACT[b.kind] + (b.discard != null ? '，打' + sayTile(b.discard) : ''), key);
@@ -689,6 +701,14 @@
   $('#btnGrab').onclick = function () { if (!grabVideo()) alert('還沒開始分享畫面'); else drawView(); };
   function geoNote() { var g = VISION.geo(); $('#recNote').textContent = g.ok ? '找到牌桌：大小 ' + Math.round(g.s * 100) + '%、位置 (' + Math.round(g.ox) + ', ' + Math.round(g.oy) + ')' : '找不到牌桌（大廳、結算畫面時找不到是正常的）'; }
   $('#btnCal').onclick = function () { if (!frame.width) { alert('還沒有畫面'); return; } VISION.read(pixels(), { recal: true }); geoNote(); drawView(); };
+  // 主畫面的「重新找牌桌」：用現在的畫面重新找（找不到就連方向一起試）
+  if ($('#sRecal')) $('#sRecal').onclick = function () {
+    if (!stream || !grabVideo()) { alert('還沒開始分享畫面'); return; }
+    var r = VISION.read(pixels(), { recal: true });
+    if (!r.ok) chooseRotation();
+    recognizeAndApply(true); simpleStatus();
+    var g = VISION.geo(); $('#sStatus').textContent = g.ok ? '重新找到牌桌了（大小 ' + Math.round(g.s * 100) + '%）' : '找不到牌桌：遊戲要在畫面上、而且是綠色牌桌';
+  };
   function loadImageToFrame(src, cb, keepGeo) {
     var img = new Image();
     img.onload = function () {
@@ -712,10 +732,20 @@
     }
   };
   function liveTick() { if (!grabVideo()) return; liveStep(); }
+  var recheckN = 0, lastRecheck = 0;
   function liveStep() {
     var rec = recognizeAndApply(true);
     badFrames = rec && rec.ok && (rec.wall != null || rec.hand.length >= 4) ? 0 : badFrames + 1;
     if (badFrames > 0 && badFrames % 6 === 0 && stream) chooseRotation(); // 一直讀不到：可能換了方向
+    else if (rec && rec.ok) {
+      // 每 5 張畫面（手牌讀起來怪怪的時候每 2 張）檢查一次牌桌位置有沒有跑掉，跑掉了自己換，不用按「重新找牌桌」
+      var odd = !rec.handCountOK || rec.hand.filter(function (c) { return c.low; }).length >= 2;
+      recheckN++;
+      if (recheckN % 5 === 0 || (odd && recheckN - lastRecheck >= 2)) {
+        lastRecheck = recheckN;
+        if (VISION.recheck()) { addLog('牌桌位置跑掉了：已自動重新找牌桌'); rec = recognizeAndApply(true); }
+      }
+    }
     simpleStatus();
     return rec;
   }
@@ -996,7 +1026,8 @@
       after(meldFromTiles(ts, x));
     }, {});
   }
-  var dirKey = '', dirText = '';
+  var dirKey = '', patText = '', hsText = '';
+  function statusText(vs, uke) { return vs === 0 ? '聽牌，能胡三番以上的有 ' + Math.round(uke) + ' 張' : vs + ' 向聽・進張 ' + Math.round(uke) + ' 張'; }
   function simpleStatus() {
     var el = $('#sStatus'); if (!el) return;
     var rec = lastRec, n = rec && rec.ok ? rec.hand.length : 0;
@@ -1030,14 +1061,19 @@
     }
     $('#sRiv').innerHTML = rv;
     var warn = overTiles.length ? '⚠ ' + overTiles.join('、') + ' 看到超過 4 張，可能有讀錯' : '';
-    // 目前的方向（前三名）：做得出來的機率、值幾番
-    var dk = JSON.stringify([S.hand, S.drawn, S.melds[0], S.discards, S.melds, S.wallLeft]);
+    // 目前幾向聽（離能胡三番以上的聽牌還差幾步）、進張幾張、在做什麼牌型（最快的兩個、值幾番）
+    var dk = JSON.stringify([S.hand, S.drawn, S.melds, S.discards, S.wallLeft, S.flowers, S.dealer, S.seatWind, S.roundWind]);
     if (dk !== dirKey) {
-      dirKey = dk; var ds = AI.directions(S), ok = ds ? ds.filter(function (d) { return d.p >= 0.005; }).slice(0, 3) : [];
-      dirText = !ds ? '' : ok.length ? '方向：' + ok.map(function (d) { return d.name + ' ' + Math.round(d.p * 100) + '%（' + d.fan + '番）'; }).join('・')
-        : ds.length ? '方向：常見牌型都很難湊夠番（最接近的是' + ds.slice().sort(function (a, b) { return a.shanten - b.shanten; })[0].name + '，還差 ' + (ds.slice().sort(function (a, b) { return a.shanten - b.shanten; })[0].shanten + 1) + ' 步）' : '方向：吃碰的牌已經湊不出夠番的牌型';
+      dirKey = dk; var ds = AI.directions(S), hs = AI.handStatus(S);
+      patText = !ds ? '' : ds.length ? '牌型：' + ds.slice(0, 2).map(function (d) { return d.name + '（' + d.fan + '番）'; }).join('、') : '牌型：吃碰的牌已經湊不出夠番的牌型';
+      hsText = hs ? statusText(hs.vs, hs.uke) : '';
     }
-    $('#sDir').textContent = dirText;
+    var cur = hsText; // 等別人打牌：手上這 13 張
+    if (S.drawn != null) { // 輪到你：照建議打之後
+      cur = '';
+      if (ADV.mode === 'discard' && ADV.r && ADV.r.rows.length && ADV.st && handKeyOf(ADV.st) === handKeyOf(S)) cur = statusText(ADV.r.rows[0].vs, ADV.r.rows[0].uke) + '（照建議打之後）';
+    }
+    $('#sDir').textContent = [cur ? '目前 ' + cur : '', patText].filter(Boolean).join('・');
     $('#sInfo').textContent = '圈風 ' + WINDS[S.roundWind] + '・門風 ' + WINDS[S.seatWind] + '・莊家 ' + SEATS[S.dealer] + (S.streak ? '（連 ' + S.streak + '）' : '') + '・剩 ' + S.wallLeft + ' 張' + (warn ? '　' + warn : '');
     if (stream && frame.width && $('#sDiagBox').open) {
       // 縮圖上畫出讀牌的框：框沒對準牌，就是位置或大小不對

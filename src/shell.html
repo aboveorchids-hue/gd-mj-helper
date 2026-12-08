@@ -109,7 +109,7 @@ body:not(.adv) .advOnly{display:none!important}
     <button class="pri sGo" id="sStart">開始</button><label class="mini" style="margin-left:6px"><input type="checkbox" id="sVoice"> 語音提示</label>
     <span id="sStatus" class="mini">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
     <span class="mini muted" style="margin-left:auto" title="版本">v/*VERSION*/</span>
-    <button class="sm" id="sMore">進階</button>
+    <button class="sm" id="sRecal">重新找牌桌</button><button class="sm" id="sMore">進階</button>
   </div>
   <div id="sAdvice"><div class="muted">還沒有建議</div></div>
   <div class="row sHandRow"><span class="tiles" id="sHand"></span></div>
@@ -221,7 +221,7 @@ body:not(.adv) .advOnly{display:none!important}
       <li>等別人打牌時不會出建議。遊戲跳出上（吃）、碰、槓、糊的按鈕時，用遊戲放大顯示的那張，馬上用大字告訴你這次要不要叫、叫了之後打哪張。</li>
       <li>讀錯的牌（尤其是橘框、不太確定的）點一下，選正確的牌，它就記住了，下次會認得。對手吃碰看不清的「?」也一樣。</li>
       <li>「方向」那一行：每種靠打牌能做的牌型（平和、斷么、全帶么、混一色、清一色、清龍、碰碰和、七對、三色、花龍、字牌刻子、么九、全大中小、四暗刻、十三么…約 40 種，含混一色碰碰和這類組合）各算一次，列出牌摸完前做得出來的機率和值幾番；吃碰過的只列跟副露合得來的。一向聽、聽牌時，建議改用實際算番（會胡哪幾張、胡了幾番，邊張、單釣、和絕張、自摸、附帶的番都算進去）。自摸、槓上開花、天和這類靠運氣的不當方向。</li>
-      <li>如果移動或縮放了遊戲視窗，找不到牌桌幾秒後它會自己重新找；也可以到「進階 → 讀牌」按「重新找牌桌」。</li>
+      <li>如果移動或縮放了遊戲視窗，它每隔幾秒會自己檢查牌桌位置、跑掉就重新找；也可以按上面的「重新找牌桌」。</li>
     </ol>
     <h3>自動讀到的東西</h3>
     <ul class="steps">
