@@ -898,7 +898,8 @@ var AI = (function () {
       if (tsumo) tsumo.detail = MJ.scoreHand({ hand: all, melds: st.melds[0], winTile: st.drawn, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: st.wallLeft <= 0, lastTile: last });
     }
     var list = [];
-    for (var t = 0; t < 34; t++) if (c14[t]) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
+    for (var t = 0; t < 34; t++) if (c14[t] && !banned(st, t)) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
+    if (!list.length) return { error: '手上的牌都是剛吃碰完不能打的牌' };
     var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
     if (opts.only) list = list.filter(function (x) { return opts.only.indexOf(x.tile) >= 0; });
     var defs = liveDefs(st, c14, m), memo = new Map();
@@ -913,8 +914,57 @@ var AI = (function () {
       r.score = speedScore(r); r.maxTp = gp.maxTp; r.maxThreat = gp.maxThreat; r.threatSeat = gp.threatSeat;
       return r;
     });
-    if (!opts.only) finish(rows, st);
-    return { rows: rows, danger: danger, tsumo: tsumo, shanten14: MJ.shanten(c14, m), unseen: unseen, df: gp.df, open: open, maxTp: gp.maxTp };
+    var kong = null;
+    if (!opts.only) { finish(rows, st); kong = kongAdvice(st, rows); }
+    return { rows: rows, danger: danger, tsumo: tsumo, shanten14: MJ.shanten(c14, m), unseen: unseen, df: gp.df, open: open, maxTp: gp.maxTp, kong: kong };
+  }
+  // 剛吃碰完：遊戲不讓打的牌（st.ban）
+  function banned(st, t) { return !!(st.ban && st.ban.indexOf(t) >= 0); }
+
+  // ---------- 輪到我：暗槓（手上四張）、加槓（碰了又摸到第四張）要不要槓 ----------
+  // 跟明槓同一套：槓了不會變慢就槓（暗槓 3 番、明槓 1 番，還多摸一張）；慢了但番大很多才照做大門檻槓；
+  // 不慢、但不槓（留著）的期望值高很多就不槓。加槓那張很危險（可能被搶槓胡）就不加；棄胡中不槓。
+  function kongOptions(st) {
+    var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
+    var c = MJ.toCounts(all), out = [];
+    for (var t = 0; t < 34; t++) if (c[t] === 4) out.push({ kind: 'akong', tile: t });
+    st.melds[0].forEach(function (x, i) { if (x.type === 'pon' && x.tile != null && c[x.tile] >= 1) out.push({ kind: 'addkong', tile: x.tile, mi: i }); });
+    return out;
+  }
+  function kongAdvice(st, rows) {
+    var ks = kongOptions(st);
+    if (!ks.length || !rows || !rows.length) return null;
+    if (st.folded || rows[0].why === 'fold') return { action: 'none', kind: ks[0].kind, tile: ks[0].tile, why: 'fold' };
+    var top = rows[0], fast = rows.filter(function (x) { return x.tile === top.fastTile; })[0] || top;
+    var danger = dangerTable(st), m = st.melds[0].length, bc = bigCfg(st);
+    var tp = [0, danger.opp[1].tenpai, danger.opp[2].tenpai, danger.opp[3].tenpai];
+    var opts = ks.map(function (k) {
+      var hand = st.hand.slice(); if (st.drawn != null) hand.push(st.drawn);
+      var mine, mm;
+      if (k.kind === 'akong') { for (var i = 0; i < 4; i++) hand.splice(hand.indexOf(k.tile), 1); mine = st.melds[0].concat([{ type: 'akong', tile: k.tile }]); mm = m + 1; }
+      else { hand.splice(hand.indexOf(k.tile), 1); mine = st.melds[0].map(function (x, i) { return i === k.mi ? { type: 'mkong', tile: k.tile } : x; }); mm = m; }
+      var s2 = {}; Object.keys(st).forEach(function (key) { s2[key] = st[key]; });
+      s2.hand = hand; s2.drawn = null; s2.melds = [mine].concat(st.melds.slice(1)); s2.ban = null;
+      var g2 = gameParams(s2, danger);
+      // 槓完馬上補一張（多摸一次）；暗槓 3 番、明槓 1 番（一向聽以內實際算番時已經算進去，牌型那邊另外加）
+      var r = evalDiscard(s2, MJ.toCounts(hand), mm, g2, danger, { open: isOpen(mine), tp: tp, T: g2.T + 1, extraFan: k.kind === 'akong' ? 3 : 1 });
+      var d = danger.perTile[k.tile];
+      r.riskRaw = k.kind === 'addkong' ? d.risk : 0; r.pDeal = k.kind === 'addkong' ? d.p : 0; r.dRisk = r.riskRaw / REF_LOSS; // 加槓：那張可能被搶槓
+      return { kind: k.kind, tile: k.tile, r: r };
+    });
+    var b = opts.sort(function (x, y) { return rankKey(y.r) - rankKey(x.r); })[0], out = { kind: b.kind, tile: b.tile, vs: b.r.vs, fan: b.r.fan, pDeal: b.r.pDeal };
+    // 加槓：那張很危險（聽牌時放槍損失 0.2、其他 0.12 倍一般大小以上）就不加，免得被搶槓
+    if (b.kind === 'addkong' && b.r.dRisk > (top.vs === 0 ? RISKY0 : RISKY1)) { out.action = 'none'; out.why = 'chankan'; return out; }
+    var go = b.r.vs <= fast.vs;
+    if (go) { // 槓不會變慢：不槓（留著）有沒有好很多
+      var cap = b.r.vs + bc.steps, fb = fastRef(b.r, cap), eo = planEV(fast, cap, fb.p);
+      if (bigBetter(fb.e, eo, bc.gain)) { out.action = 'none'; out.why = 'big'; out.gain = fb.e.ev > 0 ? eo.ev / fb.e.ev : null; return out; }
+      out.action = b.kind; out.why = null; return out;
+    }
+    // 槓了會變慢：番大很多（最多慢 steps 步、期望值高門檻以上）才槓
+    var cap2 = fast.vs + bc.steps, fp = fastRef(fast, cap2), ek = planEV(b.r, cap2, fp.p);
+    if (bigBetter(fp.e, ek, bc.gain)) { out.action = b.kind; out.why = 'big'; out.gain = fp.e.ev > 0 ? ek.ev / fp.e.ev : null; return out; }
+    out.action = 'none'; out.why = 'slow'; return out;
   }
 
   // 排序；標出「跟第一名差不多」的牌；寫下這次為什麼這樣打（多核心時各自算完再合起來排）
@@ -977,7 +1027,8 @@ var AI = (function () {
   function candidates(st) {
     var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
     var c14 = MJ.toCounts(all), m = st.melds[0].length, list = [], open = isOpen(st.melds[0]);
-    for (var t = 0; t < 34; t++) if (c14[t]) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
+    for (var t = 0; t < 34; t++) if (c14[t] && !banned(st, t)) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
+    if (!list.length) return [];
     var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
     list.forEach(function (x) { x.cost = x.s > minS + 1 ? 0.05 : (open ? (x.s === minS ? 2 : 1) : 0.3) + (x.s === 1 ? 0.5 : 0); });
     return list;
@@ -1035,6 +1086,16 @@ var AI = (function () {
   // 那張牌被打出去了（不叫的話它就在牌河裡）
   function minusTile(st, t) { var s2 = JSON.parse(JSON.stringify(st)); s2.discards[1] = s2.discards[1].concat([t]); return s2; }
   // 要算的工作：不叫（那張被打出去後照常摸牌）、叫了以後打某張、槓了以後補一張
+  // 吃碰完馬上要打的那一張，遊戲不讓打的牌：剛吃／碰的那種；吃的話還有另一頭（用 2萬3萬 吃 4萬 → 4萬、1萬 都不能打）
+  function claimBan(meld, t) {
+    if (!meld || t == null) return [];
+    if (meld.type === 'pon') return [t];
+    if (meld.type !== 'chi') return [];
+    var lo = meld.tile, n = MJ.numOf(t), ban = [t];
+    if (t === lo && n <= 6) ban.push(t + 3);
+    else if (t === lo + 2 && n >= 4) ban.push(t - 3);
+    return ban;
+  }
   function planUnits(st, plan) {
     var units = [], m = st.melds[0].length;
     plan.tiles.forEach(function (e) {
@@ -1042,8 +1103,9 @@ var AI = (function () {
       units.push({ key: 'p' + e.tile, kind: 'pass', t: e.tile, cost: plan.open ? 1 : 0.4 });
       e.opts.forEach(function (o, oi) {
         if (o.kind === 'kong') { units.push({ key: 'k' + e.tile + '_' + oi, kind: 'kong', t: e.tile, oi: oi, cost: 1 }); return; }
-        var s2 = afterClaim(st, o), c2 = MJ.toCounts(s2.hand), unseen2 = unseenCounts(s2), list = [];
-        for (var d = 0; d < 34; d++) if (c2[d]) { c2[d]--; var uk = MJ.ukeire(c2, m + 1, unseen2); list.push({ d: d, s: uk.shanten, uke: uk.count }); c2[d]++; }
+        var s2 = afterClaim(st, o), c2 = MJ.toCounts(s2.hand), unseen2 = unseenCounts(s2), list = [], ban = claimBan(o.meld, e.tile);
+        for (var d = 0; d < 34; d++) if (c2[d] && ban.indexOf(d) < 0) { c2[d]--; var uk = MJ.ukeire(c2, m + 1, unseen2); list.push({ d: d, s: uk.shanten, uke: uk.count }); c2[d]++; }
+        if (!list.length) { o.skip = true; return; } // 手上剩的都是不能打的牌：不能這樣叫
         var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
         o.minS = minS;
         // 叫了向聽數也沒有變少（沒有變快）：不用叫，也不用算
@@ -1136,6 +1198,6 @@ var AI = (function () {
     });
   }
   return { handStatus: handStatus, tableCounts: tableCounts, advise: advise, directions: directions, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
-    claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, claimChoice: claimChoice, afterClaim: afterClaim, winProb: winProb, gameParams: gameParams };
+    claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, claimChoice: claimChoice, claimBan: claimBan, kongAdvice: kongAdvice, afterClaim: afterClaim, winProb: winProb, gameParams: gameParams };
 })();
 if (typeof module !== 'undefined') module.exports = AI;

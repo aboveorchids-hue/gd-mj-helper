@@ -251,15 +251,30 @@
     if (st.wallLeft != null) st.wallLeft = Math.max(st.wallLeft, wallFloor(st));
     return st;
   }
+  var CB = { n: null, disc: 0, ban: [] }; // 剛吃碰時：副露數、那時你打過幾張、不能打的牌
+  function banAfterClaim(nm) {
+    if (!nm || (nm.type !== 'chi' && nm.type !== 'pon') || nm.tile == null) return [];
+    var tiles = AI.meldTiles(nm), t = null;
+    if (LASTD && Date.now() - LASTD.at < 20000 && tiles.indexOf(LASTD.t) >= 0) t = LASTD.t; // 剛剛別人打的那張
+    else if (nm.type === 'pon') t = nm.tile;
+    if (t != null) return AI.claimBan(nm, t);
+    // 不知道吃的是哪張：三種可能都排除（寧可少一個選擇，也不要建議遊戲不讓打的牌）
+    var all = [];
+    tiles.forEach(function (x) { AI.claimBan(nm, x).forEach(function (b) { if (all.indexOf(b) < 0) all.push(b); }); });
+    return all;
+  }
   function analyze() {
     var all = S.hand.length + (S.drawn != null ? 1 : 0) + 3 * S.melds[0].length;
-    if (all === 13 && S.drawn == null) { analyzeClaims(); return; }
+    if (all === 13 && S.drawn == null) { if (CB.n === S.melds[0].length) CB.ban = []; analyzeClaims(); return; } // 吃碰完已經打掉一張了：限制解除
     if (all !== 14) {
       jobId++; // 還在算的舊結果作廢
       $('#advice').innerHTML = '<p class="muted">輪到你打牌時（手牌＋摸牌＋副露 = 14 張）會建議打哪張；等別人打牌時（13 張）會先算好吃碰。現在是 ' + all + ' 張。</p>';
       ADV.mode = 'none'; ADV.msg = all ? '手牌讀到 ' + all + ' 張（要 13 或 14 張），等畫面穩定…' : '等手牌出現…'; renderSimpleAdvice(); return;
     }
     var st = aiState();
+    // 剛吃碰完、還沒打牌：遊戲不讓打剛吃／碰的那種牌（吃的話還有另一頭）
+    if (CB.n !== st.melds[0].length) CB = { n: st.melds[0].length, disc: DISCN[0], ban: CB.n != null && st.melds[0].length === CB.n + 1 ? banAfterClaim(st.melds[0][st.melds[0].length - 1]) : [] };
+    if (CB.ban.length && DISCN[0] === CB.disc) st.ban = CB.ban.slice();
     var id = ++jobId, t0 = performance.now();
     var cands = AI.candidates(st).sort(function (a, b) { return b.cost - a.cost; });
     // 同一手牌重算：舊的建議先留著（不要閃一下「算一下…」），算好再換（鎖住的那張不會變）
@@ -288,7 +303,7 @@
         var r = e.data.r;
         if (r.error) { busy = false; showAdvice(r); return; }
         if (!merged) merged = r; else merged.rows = merged.rows.concat(r.rows);
-        if (++done === jobs.length) { busy = false; AI.finish(merged.rows, st); showAdvice(merged, jobs.length, performance.now() - t0); }
+        if (++done === jobs.length) { busy = false; AI.finish(merged.rows, st); merged.kong = AI.kongAdvice(st, merged.rows); showAdvice(merged, jobs.length, performance.now() - t0); }
       };
       w.postMessage({ id: id, st: st, only: b.tiles });
     });
@@ -430,7 +445,8 @@
     var freshWhy = r.rows[0] ? r.rows[0].why : null; // 這次重算出來的（鎖住的舊建議不算）：決定要不要進入／取消棄胡
     stickTop(r);
     var top = r.rows[0];
-    h += '<div class="big">建議打：' + tileHTML(top.tile, 'hl') + '<span class="sub">' + whyText(r) + '</span></div>';
+    if (r.kong) h += '<div class="' + (r.kong.action === 'none' ? 'muted' : 'big') + '">' + (r.kong.action === 'none' ? kongNo(r.kong) : KNAME[r.kong.action] + ' ' + MJ.tname(r.kong.tile) + '！' + kongWhy(r.kong)) + '</div>';
+    h += '<div class="big">' + (r.kong && r.kong.action !== 'none' ? '不槓的話打：' : '建議打：') + tileHTML(top.tile, 'hl') + '<span class="sub">' + whyText(r) + '</span></div>';
     h += '<table class="adv"><tr><th>打</th><th>有效向聽</th><th>有效進張</th><th>聽牌後能胡</th><th>目標</th><th>約幾番</th><th>胡牌機率（估）</th><th>放槍率</th><th>期望值</th></tr>';
     r.rows.forEach(function (x, i) {
       h += '<tr class="' + (i === 0 ? 'best' : '') + '"><td>' + tileHTML(x.tile, 'smt') + '</td><td>' + x.vs + (x.stdShanten !== x.vs ? ' <span class="mini">（一般 ' + x.stdShanten + '）</span>' : '') + '</td><td title="' + x.ukeTiles.map(MJ.tname).join(' ') + '">' + (Math.round(x.uke * 10) / 10) + '</td><td>' + (x.vs === 0 ? Math.round(x.uke) + ' 張' : x.win != null ? '平均 ' + Math.round(x.win * 10) / 10 + ' 張' : '—') + '</td><td>' + (x.dir || '—') + '</td><td>' + (x.fan ? Math.round(x.fan * 10) / 10 : '—') + '</td><td>' + pct(x.pWin) + '</td><td class="' + (x.pDeal > 0.08 ? 'warn' : '') + '">' + pct(x.pDeal) + '</td><td title="' + (x.plan ? x.plan.name + '・' + x.plan.s + ' 向聽・約 ' + Math.round(x.plan.fan) + ' 番・胡率 ' + pct(x.plan.p) : '') + '">' + (x.evNet != null ? x.evNet.toFixed(1) : '—') + '</td></tr>';
@@ -566,6 +582,7 @@
   function voiceDiscard(r) {
     var top = r.rows[0], pre = '';
     if (tsumoOK(r)) { speak('自摸！', SELFQ ? 'tsumo|' + SELFQ.at : 'd|' + handKeyOf(S) + '|tsumo'); return; }
+    if (r.kong && (r.kong.action === 'akong' || r.kong.action === 'addkong')) { speak(KNAME[r.kong.action] + sayTile(r.kong.tile), 'd|' + handKeyOf(S) + '|k' + r.kong.tile); return; }
     if (top.why === 'fold') pre = '棄胡，';
     else if (top.why === 'big') pre = '做大，';
     else if ((top.why === 'safe' || top.why === 'risky') && r.danger) pre = '小心' + SEATS[threatSeat(r.danger)] + '，';
@@ -582,6 +599,21 @@
     // 吃：先說用手上哪兩張（只說數字，例如上家打五萬、用三萬四萬吃 →「三四吃」）
     var use = b.kind === 'chi' && b.use ? b.use.slice().sort(function (x, y) { return x - y; }).map(function (t) { return NUMS[t % 9]; }).join('') : '';
     speak(use + ACT[b.kind] + (b.discard != null ? '，打' + sayTile(b.discard) : ''), key);
+  }
+  // 暗槓、加槓：建議槓／不槓的理由
+  var KNAME = { akong: '暗槓', addkong: '加槓' };
+  function kongWhy(kg) {
+    var closed = !S.melds[0].some(function (x) { return x.type !== 'akong'; });
+    var fan = kg.kind === 'akong' ? '多 3 番（暗槓）' + (closed ? '，還是門清' : '') : '多 1 番（明槓）';
+    if (kg.why === 'big') return '槓了慢一步，但番大很多' + (kg.gain ? '，期望值高 ' + Math.round((kg.gain - 1) * 100) + '%' : '');
+    return '槓了不會變慢（' + (kg.vs === 0 ? '還是聽牌' : kg.vs + ' 向聽') + '），' + fan + '，再補摸一張';
+  }
+  function kongNo(kg) {
+    var nm = KNAME[kg.kind] + ' ' + MJ.tname(kg.tile);
+    if (kg.why === 'fold') return '可以' + nm + '，但已經棄胡：不槓，留著當安全牌';
+    if (kg.why === 'chankan') return '可以' + nm + '，但這張可能被搶槓胡（放槍率約 ' + pct(kg.pDeal) + '）：先不加槓';
+    if (kg.why === 'big') return '可以' + nm + '，但不槓留著做大比較好' + (kg.gain ? '（期望值高 ' + Math.round((kg.gain - 1) * 100) + '%）' : '');
+    return '可以' + nm + '，但槓了會變慢：不槓';
   }
   function renderSimpleAdvice() {
     var sb = $('#sAdvice'); if (!sb) return;
@@ -603,7 +635,10 @@
         if (tsumoOK(r)) h += '<div class="banner ron"><span class="bw">自摸！</span><span class="bs">' + (r.tsumo && r.tsumo.ok ? r.tsumo.fan + ' 番＋花 ' + (S.flowers[0] || 0) : '遊戲說可以胡') + '</span></div>';
         else if (r.tsumo && r.tsumo.ok && SELFQ) h += '<div class="sWarn">小助手算 ' + r.tsumo.fan + ' 番，但遊戲沒有給胡（已記進牌局紀錄）</div>';
         voiceDiscard(r);
-        h += '<div class="dMain"><span class="dLab">打</span>' + tileHTML(top.tile, 'huge') + '<span class="dSub">' + whyText(r).replace('・', '<br>') + '<br>胡率 ' + pct(top.why === 'big' && top.plan ? top.plan.p : top.pWin) + '・放槍 ' + pct(top.pDeal) + '</span></div>';
+        var kg = r.kong, kgo = kg && (kg.action === 'akong' || kg.action === 'addkong') && !tsumoOK(r);
+        if (kgo) h += '<div class="banner go"><span class="bw">' + KNAME[kg.action] + '！</span>' + tileHTML(kg.tile, 'mid') + '<span class="bs">' + kongWhy(kg) + '</span></div>';
+        else if (kg && kg.action === 'none' && !tsumoOK(r)) h += '<div class="muted">' + kongNo(kg) + '</div>';
+        h += '<div class="dMain"><span class="dLab">' + (kgo ? '不槓的話打' : '打') + '</span>' + tileHTML(top.tile, 'huge') + '<span class="dSub">' + whyText(r).replace('・', '<br>') + '<br>胡率 ' + pct(top.why === 'big' && top.plan ? top.plan.p : top.pWin) + '・放槍 ' + pct(top.pDeal) + '</span></div>';
         var alt = r.rows.slice(1, 3).filter(function (x) { return x.close; });
         if (alt.length) h += '<div class="muted">差不多的：' + alt.map(function (x) { return tileHTML(x.tile, 'mid'); }).join(' ') + '</div>';
       }
@@ -861,13 +896,13 @@
       handEndSummary();
       RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; OVR = newOvr();
       prevDealer = dealerSeen ? S.dealer : null; dealerSeen = false; firstTurn = null; streakPending = prevDealer != null; noBadgeN = 0;
-      ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims;
+      ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = seatChg ? rec.seat.l - 27 : S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims; // 門風換了就直接用讀到的（不然下一張又會以為換局）
       if (wall != null) ns.wallLeft = wall;
       // 上一局的建議、鎖、棄胡都不要帶過來
       FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMLOCK = { key: null, d: null };
       ADV.r = null; ADV.pre = null; ADV.claim = null; ADV.claimKey = ''; jobId++; busy = false; // 上一局還在算的也不要了
       pendingDealer = true; addLog('—— 新的一局 ——');
-    } else if (newHand && quiet) return rec; // 可能是新的一局：等下一張畫面確認，這張先不收（不要拿上一局的牌河、剩餘張數去算建議）
+    } else if (newHand && quiet) { if (rec.seat) stable('seat', rec.seat.l); return rec; } // 可能是新的一局：等下一張畫面確認，這張先不收（不要拿上一局的牌河、剩餘張數去算建議）
     else stable('newhand', 0);
     var lows = 0;
     // 遊戲在問要不要吃碰槓胡：記下剛打出的那張、手牌哪幾張是亮的
@@ -1198,7 +1233,7 @@
   }
   if ($('#sBigSteps')) { $('#sBigSteps').value = String(BIGCFG.steps); $('#sBigSteps').onchange = function () { BIGCFG.steps = +this.value; setBig(); }; }
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
-  function resetGame() { FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
+  function resetGame() { CB = { n: null, disc: 0, ban: [] }; FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
 
   // 給自動測試用
   window.MJDEBUG = {
