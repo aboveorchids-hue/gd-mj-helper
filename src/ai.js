@@ -839,11 +839,16 @@ var AI = (function () {
     // 一向聽、聽牌時，最快的那條已經實際算過番（就用上面算的），牌型只看慢一步的（清一色、碰碰和…）；
     // 更遠的時候每個夠三番的牌型各算各的（同樣快的、慢一步的），不把「進張最多的」和「番最大的」混在一起
     r.plans = vi.vs <= 1 ? [{ name: vi.target, s: vi.vs, p: r.pWin, fan: vi.fan, v: r.V, ev: r.ev, fast: 1 }] : [];
-    if (!opts.noBig) r.plans = r.plans.concat(bigPlans(st, c13, m, gp, defs, vi.vs <= 1 ? vi.vs + 1 : vi.vs, vi.vs + BIG_STEPS, opts.T, opts.extraFan));
+    if (!opts.noBig) r.plans = r.plans.concat(bigPlans(st, c13, m, gp, defs, vi.vs <= 1 ? vi.vs + 1 : vi.vs, vi.vs + bigCfg(st).steps, opts.T, opts.extraFan));
     return r;
   }
-  // 快還是大：比最快的慢最多一步、期望值（胡率×胡牌收分−這張的放槍損失）高 30% 以上，才改打做大的那張（差一點點照最快，建議不會跳來跳去）
-  var BIG_GAIN = 1.3, BIG_STEPS = 1, BIG_MIN = 0.3;
+  // 快還是大：比最快的慢最多 steps 步、期望值（胡率×胡牌收分−這張的放槍損失）高 gain% 以上，才改打做大的那張（差一點點照最快，建議不會跳來跳去）
+  // 主畫面可以調（st.bigGain：幾 %，st.bigSteps：最多慢幾步）；預設 30%、1 步
+  var BIG_MIN = 0.3; // 期望值至少要多這麼多分（很小的數字差 30% 沒有意義）
+  function bigCfg(st) {
+    var g = st && st.bigGain, k = st && st.bigSteps;
+    return { gain: 1 + (g >= 0 ? g : 30) / 100, steps: k >= 1 && k <= 2 ? k : 1 };
+  }
   // 夠三番的牌型裡，還差 minS～cap 步的：胡率（照這個牌型能用的牌算）、番數、期望值；同名的只留最好的
   function bigPlans(st, c13, m, gp, defs, minS, cap, T, extraFan) {
     var isDealer = st.dealer === 0, unseen = gp.unseen, best = {};
@@ -873,9 +878,9 @@ var AI = (function () {
     return { plan: b, gross: g, ev: g - (r.riskRaw || 0) };
   }
   // 做大要兩個都成立：①牌本身（不算放槍）期望值高 30% 以上，也就是真的大很多；②扣掉放槍損失後也還高 30% 以上（不會為了做大去打很危險的牌）
-  function bigBetter(f, o) {
-    if (!(f.gross > 0) || o.gross < BIG_GAIN * f.gross || o.gross - f.gross < BIG_MIN) return false;
-    return f.ev > 0 ? o.ev >= BIG_GAIN * f.ev : o.ev > f.ev;
+  function bigBetter(f, o, gain) {
+    if (!(f.gross > 0) || o.gross < gain * f.gross || o.gross - f.gross < BIG_MIN) return false;
+    return f.ev > 0 ? o.ev >= gain * f.ev : o.ev > f.ev;
   }
   function advise(st, opts) {
     opts = opts || {};
@@ -929,7 +934,7 @@ var AI = (function () {
     if (!rows.length) return rows;
     rows.forEach(function (r) { r.score = speedScore(r); });
     var bestVs = Math.min.apply(null, rows.map(function (r) { return r.vs; })), maxTh = rows[0].maxThreat != null ? rows[0].maxThreat : (rows[0].maxTp || 0);
-    var fast = rows.slice().sort(function (a, b) { return b.score - a.score; })[0], cap = fast.vs + BIG_STEPS, fr = fastRef(fast, cap), pRef = fr.p;
+    var bc = bigCfg(st), fast = rows.slice().sort(function (a, b) { return b.score - a.score; })[0], cap = fast.vs + bc.steps, fr = fastRef(fast, cap), pRef = fr.p;
     rows.forEach(function (r) { var e = r === fast ? fr.e : planEV(r, cap, pRef); r.plan = e.plan; r.evGross = e.gross; r.evNet = e.ev; });
     var fe = fr.e;
     var dr = function (r) { return r.dRisk != null ? r.dRisk : r.pDeal; }; // 放槍風險（乘上會賠多大）
@@ -944,7 +949,7 @@ var AI = (function () {
     else {
       rows.sort(function (a, b) { return b.score - a.score; });
       // 快還是大：期望值最高的那張，比最快的高 30% 以上（而且最多慢一步）就改打它
-      var big = rows.filter(function (r) { return r !== fast && bigBetter(fe, { gross: r.evGross, ev: r.evNet }); }).sort(function (a, b) { return b.evNet - a.evNet; })[0];
+      var big = rows.filter(function (r) { return r !== fast && bigBetter(fe, { gross: r.evGross, ev: r.evNet }, bc.gain); }).sort(function (a, b) { return b.evNet - a.evNet; })[0];
       if (big) { rows.splice(rows.indexOf(big), 1); rows.unshift(big); why = 'big'; }
       var late = (st && st.wallLeft != null && st.wallLeft <= FOLD_WALL[2]) || maxTh >= DEFEND_TP;
       var lim = bestVs === 0 ? RISKY0 : bestVs === 1 && late ? RISKY1 : null;
@@ -1025,7 +1030,7 @@ var AI = (function () {
     var hand = st.hand.slice();
     o.use.forEach(function (x) { var k = hand.indexOf(x); if (k >= 0) hand.splice(k, 1); });
     var melds = st.melds.map(function (ms, i) { return i === 0 ? ms.concat([o.meld]) : ms; });
-    return { hand: hand, drawn: null, melds: melds, discards: st.discards, flowers: st.flowers, roundWind: st.roundWind, seatWind: st.seatWind, dealer: st.dealer, streak: st.streak, wallLeft: st.wallLeft, tenpai: st.tenpai, riskWeight: st.riskWeight, sims: st.sims, discN: st.discN, timeline: st.timeline, folded: st.folded };
+    return { hand: hand, drawn: null, melds: melds, discards: st.discards, flowers: st.flowers, roundWind: st.roundWind, seatWind: st.seatWind, dealer: st.dealer, streak: st.streak, wallLeft: st.wallLeft, tenpai: st.tenpai, riskWeight: st.riskWeight, sims: st.sims, discN: st.discN, timeline: st.timeline, folded: st.folded, bigGain: st.bigGain, bigSteps: st.bigSteps };
   }
   // 那張牌被打出去了（不叫的話它就在牌河裡）
   function minusTile(st, t) { var s2 = JSON.parse(JSON.stringify(st)); s2.discards[1] = s2.discards[1].concat([t]); return s2; }
@@ -1083,18 +1088,18 @@ var AI = (function () {
   function claimChoice(row, list) {
     var sc = list.filter(function (x) { return x.score != null; }).sort(function (a, b) { return b.score - a.score; });
     if (!sc.length || !row.pass) return { action: 'pass', best: sc[0] || null, close: false };
-    var b = sc[0], pv = row.pass.vs;
+    var b = sc[0], pv = row.pass.vs, bc = row.big || bigCfg(null);
     if (row.defend) return { action: 'pass', best: b, close: false, why: 'safe' };
     var go = b.kind === 'kong' ? b.vs <= pv : b.vs < pv;
     if (go) { // 叫比較快：不叫（留著做大）有沒有好很多
-      var cap = b.vs + BIG_STEPS, fb = fastRef(b, cap), ef = fb.e, eo = planEV(row.pass, cap, fb.p);
-      if (bigBetter(ef, eo)) return { action: 'pass', best: b, close: false, why: 'big', gain: ef.ev > 0 ? eo.ev / ef.ev : null, ev: eo.ev, fastEV: ef.ev, plan: eo.plan };
+      var cap = b.vs + bc.steps, fb = fastRef(b, cap), ef = fb.e, eo = planEV(row.pass, cap, fb.p);
+      if (bigBetter(ef, eo, bc.gain)) return { action: 'pass', best: b, close: false, why: 'big', gain: ef.ev > 0 ? eo.ev / ef.ev : null, ev: eo.ev, fastEV: ef.ev, plan: eo.plan };
       return { action: b.kind, best: b, close: false };
     }
     // 不叫比較快（或一樣快）：叫了番大很多（最多慢一步）才叫，選期望值最高的叫法
-    var cap2 = pv + BIG_STEPS, fp2 = fastRef(row.pass, cap2), ep = fp2.e, pr2 = fp2.p;
+    var cap2 = pv + bc.steps, fp2 = fastRef(row.pass, cap2), ep = fp2.e, pr2 = fp2.p;
     var bb = null, be = null;
-    sc.forEach(function (x) { var e = planEV(x, cap2, pr2); if (bigBetter(ep, e) && (!be || e.ev > be.ev)) { bb = x; be = e; } });
+    sc.forEach(function (x) { var e = planEV(x, cap2, pr2); if (bigBetter(ep, e, bc.gain) && (!be || e.ev > be.ev)) { bb = x; be = e; } });
     if (bb) return { action: bb.kind, best: bb, close: false, why: 'big', gain: ep.ev > 0 ? be.ev / ep.ev : null, ev: be.ev, fastEV: ep.ev, plan: be.plan };
     return { action: 'pass', best: b, close: false };
   }
@@ -1122,7 +1127,7 @@ var AI = (function () {
         }
         row.opts.push(x);
       });
-      row.defend = !!row.pass && defending(gp.maxThreat, row.pass.vs, st);
+      row.defend = !!row.pass && defending(gp.maxThreat, row.pass.vs, st); row.big = bigCfg(st);
       row.up = claimChoice(row, row.opts.filter(function (x) { return x.kind !== 'kong'; })); // 上家打的：只能吃、碰（這個遊戲不能槓上家的牌）
       row.other = claimChoice(row, row.opts.filter(function (x) { return x.kind !== 'chi'; }));
       row.best = row.up.best; row.close = row.up.close;

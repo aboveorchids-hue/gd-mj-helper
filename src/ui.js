@@ -235,6 +235,9 @@
   // 目前的建議（簡單模式顯示用）：discard＝輪到我打牌；claim＝等別人打牌（先算好吃碰）；none＝其他
   var ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' };
   // 這一局是不是已經棄胡（棄了就打安全牌到底，聽牌而且打的牌夠安全才回頭）
+  // 做大的門檻（主畫面可以調，存在這台機器）：比最快的最多慢 steps 步、期望值高 gain% 以上才改打做大的那張；吃碰也一樣
+  var BIGCFG = { gain: 30, steps: 1 };
+  try { var bcS = JSON.parse(localStorage.getItem('mjhelper.big') || 'null'); if (bcS) { if (bcS.gain >= 0) BIGCFG.gain = +bcS.gain; if (bcS.steps >= 1 && bcS.steps <= 2) BIGCFG.steps = +bcS.steps; } } catch (e) { }
   var FOLD = false, FOLDCTX = null; // FOLDCTX：棄胡那時的剩餘張數（之後剩餘張數反而變多＝已經是新的一局，棄胡自動取消）
   // 開局約 70 張，每摸一張就少一張：照桌上已經打出、吃碰、補花的張數，剩餘張數至少還有這麼多（讀錯或還是上一局的數字時，不要因此以為快摸完了）
   function wallFloor(st) {
@@ -244,7 +247,7 @@
   }
   function aiState() {
     if (FOLD && FOLDCTX && S.wallLeft > FOLDCTX.wall + 6) { FOLD = false; FOLDCTX = null; addLog('看起來是新的一局：取消棄胡'); }
-    var st = JSON.parse(JSON.stringify(S)); st.folded = FOLD; st.discN = DISCN.slice(); st.timeline = TL.slice(-60);
+    var st = JSON.parse(JSON.stringify(S)); st.folded = FOLD; st.discN = DISCN.slice(); st.timeline = TL.slice(-60); st.bigGain = BIGCFG.gain; st.bigSteps = BIGCFG.steps;
     if (st.wallLeft != null) st.wallLeft = Math.max(st.wallLeft, wallFloor(st));
     return st;
   }
@@ -295,7 +298,7 @@
   // ---------- 等別人打牌時：先把「每張牌被打出來時要不要糊／槓／碰／吃」算好 ----------
   function claimKeys(st) {
     var nd = st.discards.reduce(function (a, d) { return a + d.length; }, 0);
-    var hk = JSON.stringify([st.hand.slice().sort(function (a, b) { return a - b; }), st.melds[0], st.seatWind, st.roundWind, st.dealer, st.streak, st.flowers[0], st.riskWeight, st.sims]);
+    var hk = JSON.stringify([st.hand.slice().sort(function (a, b) { return a - b; }), st.melds[0], st.seatWind, st.roundWind, st.dealer, st.streak, st.flowers[0], st.riskWeight, st.sims, st.bigGain, st.bigSteps]);
     return { hand: hk, full: hk + '|' + Math.floor(nd / 6) + '|' + JSON.stringify(st.melds.slice(1).map(function (m) { return m.length; })) + JSON.stringify(st.tenpai) };
   }
   function analyzeClaims() {
@@ -437,7 +440,7 @@
       var o = r.danger.opp[s];
       h += '<span>' + SEATS[s] + '：聽牌機率 ' + pct(o.tenpai) + '・估 ' + o.fan + ' 番' + (o.pattern ? '・多半是' + o.pattern : o.tendency.focus != null ? '・疑似做' + ['萬', '筒', '索'][o.tendency.focus] + '子' : '') + '</span>';
     }
-    h += '</div><p class="muted">打法：最快過三番，大很多時做大。每張牌打掉後，算「離一副能胡三番以上的聽牌還差幾步」（有效向聽）和「摸到哪些牌會變快」（有效進張）。一向聽、聽牌時每種摸牌、打牌、胡牌都實際算番，不到三番的不算；更遠的時候看三番以上、跟吃碰合得來的牌型（門清、斷么、平和、風刻、碰碰和、混一色…）哪個最快。先比有效向聽，再比有效進張，一樣快才選番數高的。期望值＝胡率×胡牌收分−這張的放槍損失（分）；有一張比最快的慢最多一步、期望值卻高 30% 以上，就改打那張做大。只有很危險時（有人聽牌機率 60% 以上、你還差兩步以上）才改打最安全的。吃碰也一樣：叫了變快才叫，但不叫（留著做大）的期望值高 30% 以上就不叫。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多快。</p>';
+    h += '</div><p class="muted">打法：最快過三番，大很多時做大。每張牌打掉後，算「離一副能胡三番以上的聽牌還差幾步」（有效向聽）和「摸到哪些牌會變快」（有效進張）。一向聽、聽牌時每種摸牌、打牌、胡牌都實際算番，不到三番的不算；更遠的時候看三番以上、跟吃碰合得來的牌型（門清、斷么、平和、風刻、碰碰和、混一色…）哪個最快。先比有效向聽，再比有效進張，一樣快才選番數高的。期望值＝胡率×胡牌收分−這張的放槍損失（分）；有一張比最快的慢最多 ' + BIGCFG.steps + ' 步、期望值卻高 ' + BIGCFG.gain + '% 以上，就改打那張做大（主畫面「做大門檻」可以調）。只有很危險時（有人聽牌機率 60% 以上、你還差兩步以上）才改打最安全的。吃碰也一樣：叫了變快才叫，但不叫（留著做大）的期望值高 ' + BIGCFG.gain + '% 以上就不叫。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多快。</p>';
     $('#advice').innerHTML = h;
     if (r.rows && r.rows[0] && ADV.st && handKeyOf(ADV.st) === handKeyOf(S)) {
       if (freshWhy === 'fold' && !FOLD) { FOLD = true; FOLDCTX = { wall: S.wallLeft }; addLog('棄胡：之後打安全牌到這局結束'); }
@@ -1182,6 +1185,18 @@
   };
   if ($('#rotSel')) $('#rotSel').onchange = function () { if (stream) { chooseRotation(); simpleStatus(); } };
   if ($('#sVoice')) { $('#sVoice').checked = VOICE.on; $('#sVoice').onchange = function () { setVoice(this.checked); }; }
+  // 做大的設定：改了馬上重算（輪到你時換建議；吃碰的也重算）
+  function setBig() {
+    try { localStorage.setItem('mjhelper.big', JSON.stringify(BIGCFG)); } catch (e) { }
+    addLog('做大：期望值高 ' + BIGCFG.gain + '% 以上、最多慢 ' + BIGCFG.steps + ' 步才改打');
+    ADV.claimKey = '';
+    if (S.hand.length) scheduleAnalyze(true);
+  }
+  if ($('#sBigGain')) {
+    $('#sBigGain').value = String(BIGCFG.gain); if ($('#sBigGain').value !== String(BIGCFG.gain)) { BIGCFG.gain = 30; $('#sBigGain').value = '30'; }
+    $('#sBigGain').onchange = function () { BIGCFG.gain = +this.value; setBig(); };
+  }
+  if ($('#sBigSteps')) { $('#sBigSteps').value = String(BIGCFG.steps); $('#sBigSteps').onchange = function () { BIGCFG.steps = +this.value; setBig(); }; }
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
   function resetGame() { FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
 
