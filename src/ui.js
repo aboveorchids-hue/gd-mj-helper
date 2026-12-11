@@ -215,11 +215,13 @@
 
   // ---------- 分析：用多個背景執行緒（iPad Pro M2 有 8 核心）平行模擬 ----------
   var pool = [], jobId = 0, busy = false, jobKind = '';
+  // 預設用全部核心：iPad Pro M2 是 8 核心（Safari 回報的數字可能比較小，至少用 8 個）；想省電可以改 4 或 2
+  function allCores() { return Math.max(1, Math.min(16, Math.max(navigator.hardwareConcurrency || 8, 8))); }
   function coreCount() {
-    var hc = navigator.hardwareConcurrency || 8;
     var want = +$('#cores').value || 0;
-    return Math.max(1, Math.min(16, want || Math.max(hc, 8)));
+    return want ? Math.min(want, allCores()) : allCores();
   }
+  if ($('#cores') && $('#cores').options[0]) $('#cores').options[0].text = '全部（' + allCores() + '）';
   function getPool(n) {
     if (pool.length === n && !busy) return pool;
     // 上一次還沒算完就有新的牌：舊的不要了，直接換一批新的執行緒
@@ -255,7 +257,8 @@
   function banAfterClaim(nm) {
     if (!nm || (nm.type !== 'chi' && nm.type !== 'pon') || nm.tile == null) return [];
     var tiles = AI.meldTiles(nm), t = null;
-    if (LASTD && Date.now() - LASTD.at < 20000 && tiles.indexOf(LASTD.t) >= 0) t = LASTD.t; // 剛剛別人打的那張
+    if (LASTQ && Date.now() - LASTQ.at < 30000 && tiles.indexOf(LASTQ.t) >= 0) t = LASTQ.t; // 遊戲問你要不要吃碰的那張
+    else if (LASTD && Date.now() - LASTD.at < 20000 && tiles.indexOf(LASTD.t) >= 0) t = LASTD.t; // 剛剛別人打的那張
     else if (nm.type === 'pon') t = nm.tile;
     if (t != null) return AI.claimBan(nm, t);
     // 不知道吃的是哪張：三種可能都排除（寧可少一個選擇，也不要建議遊戲不讓打的牌）
@@ -285,7 +288,9 @@
     if (cc && cc.rows && st.melds[0].length === cc.st.melds[0].length + 1) {
       var nm = st.melds[0][st.melds[0].length - 1];
       cc.rows.forEach(function (r) { r.opts.forEach(function (o) { if (o.discard != null && o.meld && o.meld.tile === nm.tile && (o.meld.type === nm.type || (o.meld.type !== 'chi' && nm.type !== 'chi'))) ADV.pre = { t: o.discard }; }); });
-      if (ADV.pre && handKeyOf(st) !== LOCK.key) LOCK = { key: handKeyOf(st), tile: ADV.pre.t, top: null, soft: true };
+      // 吃碰時說的「然後打○○」：吃碰完照樣建議那張（還在手上、遊戲也讓打的話），不要前後說得不一樣
+      if (ADV.pre && (st.ban || []).indexOf(ADV.pre.t) >= 0) ADV.pre = null;
+      if (ADV.pre && handKeyOf(st) !== LOCK.key) LOCK = { key: handKeyOf(st), tile: ADV.pre.t, top: null, soft: false, claim: true };
     }
     renderSimpleAdvice();
     var ws = getPool(coreCount());
@@ -398,7 +403,8 @@
     var flip = rows[0] && LOCK.top && ((LOCK.top.why === 'fold') !== (rows[0].why === 'fold'));
     if (key === LOCK.key && LOCK.tile != null && rows[0] && rows[0].tile !== LOCK.tile && !flip) {
       var i = rows.findIndex(function (x) { return x.tile === LOCK.tile; });
-      if (i > 0 && (!LOCK.soft || rows[i].vs <= rows[0].vs)) {
+      // 吃碰時說的那張：除非這次是因為危險要改打安全牌（棄胡、防守、這張太危險），不然照吃碰時說的
+      if (i > 0 && (!LOCK.soft || rows[i].vs <= rows[0].vs) && !(LOCK.claim && /^(fold|safe|risky)$/.test(rows[0].why || ''))) {
         var prev = rows.splice(i, 1)[0], src = LOCK.top || rows[0];
         TOPF.forEach(function (f) { prev[f] = src[f]; }); // 說明文字也照上一次的
         if (!LOCK.top) prev.why = rows[0].why;
@@ -466,6 +472,9 @@
   }
 
   // ---------- 簡單模式的建議：大字大牌，一眼看得到 ----------
+  // LASTQ：最近一次遊戲問你要不要吃碰時，被打出來的那張、那時你的手牌和副露數（用來推出你吃碰成的那組）
+  // AUTOM：這局你吃碰成的各組（照被叫的那張＋手上少掉的牌推出來；比副露讀牌準，萬字副露常常讀錯）
+  var LASTQ = null, AUTOM = [];
   var CLAIMQ = null, LASTD = null, SELFQ = null, MISLOG = {}; // CLAIMQ：遊戲正在問要不要吃碰（手牌變暗，亮著的是要用到的牌）；LASTD：剛剛誰打了什麼
   function seatDecision(r, s) { return allowedDecision(r, s === 3 ? r.up : r.other); }
   // 遊戲正在問這張：只建議遊戲有亮的按鈕（例如沒亮「槓」就不說槓）
@@ -816,6 +825,23 @@
 
   // ---------- 把讀到的東西變成牌局 ----------
   function lab(c) { return c && c.l >= 0 && c.l < 34 ? c.l : null; }
+  // 吃碰前的手牌 q.hand（13 張）和現在的手牌比，少掉的牌＋被叫的那張 q.t 能組成一組，就是你剛吃碰成的那組
+  function inferMeld(q, now) {
+    if (now.some(function (x) { return x == null; })) return null;
+    var c = MJ.toCounts(q.hand);
+    now.forEach(function (x) { c[x]--; }); // 現在手上的牌（槓的話含補的那張，會變成 -1）
+    var gone = [];
+    for (var t = 0; t < 34; t++) for (var k = 0; k < c[t]; k++) gone.push(t);
+    var add = 0; for (var u = 0; u < 34; u++) if (c[u] < 0) add -= c[u];
+    var x = q.t;
+    if (gone.length === 2 && add === 0 && gone[0] === x && gone[1] === x) return { type: 'pon', tile: x };
+    if (gone.length === 3 && add <= 1 && gone.every(function (y) { return y === x; })) return { type: 'mkong', tile: x };
+    if (gone.length === 2 && add === 0 && x < 27) {
+      var tri = gone.concat([x]).sort(function (a, b) { return a - b; });
+      if (tri[1] === tri[0] + 1 && tri[2] === tri[0] + 2 && Math.floor(tri[0] / 9) === Math.floor(tri[2] / 9)) return { type: 'chi', tile: tri[0] };
+    }
+    return null;
+  }
   function ownMeld(g) { // 自己的一組吃碰槓
     var ls = g.cells.map(lab).filter(function (x) { return x != null; });
     if (g.kind === 'akong') return ls.length ? { type: 'akong', tile: ls[0] } : null;
@@ -899,7 +925,7 @@
       ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = seatChg ? rec.seat.l - 27 : S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims; // 門風換了就直接用讀到的（不然下一張又會以為換局）
       if (wall != null) ns.wallLeft = wall;
       // 上一局的建議、鎖、棄胡都不要帶過來
-      FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMLOCK = { key: null, d: null };
+      FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMLOCK = { key: null, d: null }; AUTOM = []; LASTQ = null;
       ADV.r = null; ADV.pre = null; ADV.claim = null; ADV.claimKey = ''; jobId++; busy = false; // 上一局還在算的也不要了
       pendingDealer = true; addLog('—— 新的一局 ——');
     } else if (newHand && quiet) { if (rec.seat) stable('seat', rec.seat.l); return rec; } // 可能是新的一局：等下一張畫面確認，這張先不收（不要拿上一局的牌河、剩餘張數去算建議）
@@ -913,6 +939,7 @@
       var br = rec.hand.map(function (c) { return c.br ? (c.br[0] + c.br[1] + c.br[2]) / 3 : 0; }), mx = Math.max.apply(null, br.concat([1]));
       var light = rec.hand.filter(function (c, i) { return br[i] >= mx * 0.93; }).map(lab);
       CLAIMQ = { light: light, at: oldQ && oldQ.t === rec.popup.l && oldQ.s === rec.popup.p ? oldQ.at : Date.now(), t: rec.popup.l, s: rec.popup.p, opts: rec.prompt }; // 同一次詢問：時間不變（語音只念一次）
+      if (S.hand.length + 3 * S.melds[0].length === 13 && S.drawn == null) LASTQ = { t: rec.popup.l, s: rec.popup.p, at: Date.now(), hand: S.hand.slice(), mlen: S.melds[0].length };
     }
     // 輪到我時遊戲跳出的按鈕（自摸的「糊」、暗槓、加槓）
     var oldS = SELFQ; SELFQ = null;
@@ -921,7 +948,12 @@
     // 手牌、摸牌、自己的吃碰
     var hc = rec.hand, dc = rec.drawn, hLow = hc.filter(function (c) { return c.low; }).length + (dc && dc.low ? 1 : 0);
     // 自己的吃碰：讀不清的那組沿用之前的（你改過的優先）
-    var my = rec.melds0.map(function (g, j) { var o = S.melds[0][j]; return OVR.m[0][j] || ownMeld(g) || (o && o.tile != null ? o : null); }), myOK = my.every(function (m) { return m; });
+    // 剛吃碰完、多了一組：用「被叫的那張」＋「手上少掉的兩張（槓是三張）」推出這組，比讀副露準
+    if (LASTQ && Date.now() - LASTQ.at < 30000 && rec.melds0.length === LASTQ.mlen + 1 && !AUTOM[LASTQ.mlen] && !OVR.m[0][LASTQ.mlen] && hLow === 0 && !rec.revealed) {
+      var im = inferMeld(LASTQ, hc.map(lab).concat(dc ? [lab(dc)] : []));
+      if (im) { AUTOM[LASTQ.mlen] = im; addLog('你' + { chi: '吃', pon: '碰', mkong: '槓' }[im.type] + '：' + AI.meldTiles(im).map(MJ.tname).join('') + '（照被叫的牌和手上少掉的牌）'); }
+    }
+    var my = rec.melds0.map(function (g, j) { var o = S.melds[0][j]; return OVR.m[0][j] || AUTOM[j] || ownMeld(g) || (o && o.tile != null ? o : null); }), myOK = my.every(function (m) { return m; });
     var n = hc.length + (dc ? 1 : 0) + 3 * my.length;
     if (hc.length && !rec.revealed) {
       var hkey = hc.map(lab).join(',') + '|' + lab(dc) + '|' + JSON.stringify(my);
@@ -1233,7 +1265,7 @@
   }
   if ($('#sBigSteps')) { $('#sBigSteps').value = String(BIGCFG.steps); $('#sBigSteps').onchange = function () { BIGCFG.steps = +this.value; setBig(); }; }
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
-  function resetGame() { CB = { n: null, disc: 0, ban: [] }; FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
+  function resetGame() { CB = { n: null, disc: 0, ban: [] }; AUTOM = []; LASTQ = null; FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
 
   // 給自動測試用
   window.MJDEBUG = {

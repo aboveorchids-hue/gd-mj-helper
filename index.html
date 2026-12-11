@@ -94,7 +94,7 @@ body:not(.adv) .advOnly{display:none!important}
 </head>
 <body>
 <header class="advOnly">
-  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.10-1340</small></h1>
+  <h1>🀄 廣東麻雀（新章）小助手 <small class="muted" style="font-size:12px;font-weight:normal">v2026.12.11-1143</small></h1>
   <div class="tabs">
     <button data-p="pGame" class="on">牌局＋建議</button>
     <button data-p="pRead">讀牌</button>
@@ -109,7 +109,7 @@ body:not(.adv) .advOnly{display:none!important}
     <button class="pri sGo" id="sStart">開始</button><label class="mini" style="margin-left:6px"><input type="checkbox" id="sVoice"> 語音提示</label>
     <label class="mini" style="margin-left:6px" title="有一張比最快的最多慢幾步、期望值卻高幾 % 以上（扣掉放槍損失後也要高這麼多），就改打那張做大；吃碰也一樣">做大門檻 <select id="sBigGain"><option value="10">10%</option><option value="15">15%</option><option value="20">20%</option><option value="30">30%</option><option value="50">50%</option></select> 最多慢 <select id="sBigSteps"><option value="1">1 步</option><option value="2">2 步</option></select></label>
     <span id="sStatus" class="mini" style="flex:1 1 200px;min-width:0">按「開始」→ 選擇分享整個螢幕。讀錯的牌點一下就能改正，它會記住。</span>
-    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.10-1340</span>
+    <span class="mini muted" style="margin-left:auto" title="版本">v2026.12.11-1143</span>
     <button class="sm" id="sRecal">重新找牌桌</button><button class="sm" id="sMore">進階</button>
   </div>
   <div id="sAdvice"><div class="muted">還沒有建議</div></div>
@@ -149,7 +149,7 @@ body:not(.adv) .advOnly{display:none!important}
         <div class="set" style="margin-bottom:8px">
           <label>防守權重 <input id="riskW" type="range" min="0" max="3" step="0.1"> <span id="riskWv"></span></label>
           <label>模擬次數 <select id="sims"><option value="100">100（快）</option><option value="200">200</option><option value="400">400</option><option value="800">800</option><option value="1600">1600（準）</option></select></label>
-          <label>核心 <select id="cores"><option value="0">自動</option><option value="4">4</option><option value="8">8</option></select></label>
+          <label>核心 <select id="cores"><option value="0">全部</option><option value="4">4</option><option value="2">2</option></select></label>
         </div>
         <div id="advice"><p class="muted">按「分析這一手」。</p></div>
       </div>
@@ -239,7 +239,7 @@ body:not(.adv) .advOnly{display:none!important}
       <li><b>進攻（最快過三番，大很多時做大）</b>：每張牌打掉後，算離「能胡三番以上的聽牌」還差幾步（有效向聽），和摸到哪些牌會變快（有效進張）。一向聽、聽牌時每種摸牌、打牌、胡牌都實際算番，不到三番的不算；更遠時看三番以上、跟吃碰合得來的牌型（門清、斷么、平和、風刻、碰碰和、混一色…）哪個最快。照你的番數表，門前清就有 3 番，所以沒吃碰時任何聽牌都夠番。</li>
       <li><b>防守</b>：每家推測幾百種「他如果聽牌了，手上可能是什麼牌」（從還沒看到的牌抽，配合他的吃碰），用遊戲的算番規則算，胡不到三番的不算；他打過的牌附近比較不會有，他剛打掉的牌、他上次打牌後別人打出來他沒胡的牌，幾乎不會是他在等的。得到每家大概聽哪些牌、胡了約幾番，算出每張牌的放槍率和放槍要賠多少。聽牌機率看他打過幾張（被吃碰走的也算）、吃碰幾組、牌剩多少。<b>棄胡</b>：還差 2 向聽、剩 36 張以下；還差 3 向聽以上、剩 48 張以下；或有人很危險（聽牌機率×牌的大小，做大牌的提早算危險）而你還差 2 向聽以上 → 打放槍賠最少的牌、不吃碰，一路到這局結束；只有摸到聽牌（3 番以上）而且要打的牌夠安全才回頭。新的一局一開始就取消棄胡（剩餘張數一時讀錯、或還是上一局的數字，也不會因此以為快摸完了）。<b>1 向聽</b>（剩 36 張以下或有人很危險）、<b>聽牌</b>時，要打的牌太危險就改打安全一點的。</li>
       <li><b>聽牌時</b>：列出每張等的牌還剩幾張（扣掉你手上、四家牌河、吃碰看得到的），可以跟遊戲的「糊牌提示」一張一張對照；只能自摸才夠三番、不夠三番、已經出光的也會註明。對手的吃碰看不清楚時，看得清的那幾張也會扣掉。</li>
-      <li><b>建議</b>：先比有效向聽（少的優先）。一樣向聽時：聽牌和一向聽比「進張 × 聽牌後能胡幾張 × 番數」（就是接下來能贏到的番數：兩面比坎張好、番大的比較值），離聽牌更遠的比有效進張、一樣才選番數高的。吃碰也一樣：叫了（再打最好的一張）有效向聽變少才叫；上家的牌只能吃、碰；槓不會變慢就槓；能胡一定胡。吃碰完馬上要打的那張，會避開遊戲不讓打的牌：吃了不能打剛吃的那種和另一頭（用 2萬3萬 吃 4萬 → 4萬、1萬 都不能打），碰了不能打同一種。<b>暗槓、加槓</b>：輪到你時手上有四張一樣的牌，或碰了又摸到第四張，跟明槓同一套：槓了不會變慢就槓（暗槓 3 番、明槓 1 番，再補摸一張）；慢了但番大很多照做大門檻；加槓那張很危險（可能被搶槓胡）就不加；棄胡時不槓，留著當安全牌。<b>快還是大</b>：期望值＝胡率×胡牌收分（番數＋花）−這張的放槍損失。有一張比最快的慢最多一步、番數大到期望值高 30% 以上（扣掉放槍損失後也還高 30%），就改打那張，畫面寫「做大」並列出最快的那張給你比。門檻（10%～50%，預設 30%）和最多慢幾步（1 或 2 步）可以在主畫面「做大門檻」調，會記在這台機器上。做大那條路的胡率最多算到跟最快的一樣，只靠番數贏。吃碰也一樣：叫了比較快，但不叫留著做大的期望值高 30% 以上就不叫；不叫比較快，但叫了番大很多也會叫。</li>
+      <li><b>建議</b>：先比有效向聽（少的優先）。一樣向聽時：聽牌和一向聽比「進張 × 聽牌後能胡幾張 × 番數」（就是接下來能贏到的番數：兩面比坎張好、番大的比較值），離聽牌更遠的比有效進張、一樣才選番數高的。吃碰也一樣：叫了（再打最好的一張）有效向聽變少才叫；上家的牌只能吃、碰；槓不會變慢就槓；能胡一定胡。吃碰完馬上要打的那張，會避開遊戲不讓打的牌：吃了不能打剛吃的那種和另一頭（用 2萬3萬 吃 4萬 → 4萬、1萬 都不能打），碰了不能打同一種。吃碰完會照吃碰時說的「然後打○○」建議同一張（除非是因為危險要改打安全牌），不會前後說得不一樣。你吃碰成的那組，是照「被叫的那張＋你手上少掉的牌」推出來的，不靠讀副露（萬字副露容易讀錯）。<b>暗槓、加槓</b>：輪到你時手上有四張一樣的牌，或碰了又摸到第四張，跟明槓同一套：槓了不會變慢就槓（暗槓 3 番、明槓 1 番，再補摸一張）；慢了但番大很多照做大門檻；加槓那張很危險（可能被搶槓胡）就不加；棄胡時不槓，留著當安全牌。<b>快還是大</b>：期望值＝胡率×胡牌收分（番數＋花）−這張的放槍損失。有一張比最快的慢最多一步、番數大到期望值高 30% 以上（扣掉放槍損失後也還高 30%），就改打那張，畫面寫「做大」並列出最快的那張給你比。門檻（10%～50%，預設 30%）和最多慢幾步（1 或 2 步）可以在主畫面「做大門檻」調，會記在這台機器上。做大那條路的胡率最多算到跟最快的一樣，只靠番數贏。吃碰也一樣：叫了比較快，但不叫留著做大的期望值高 30% 以上就不叫；不叫比較快，但叫了番大很多也會叫。</li>
     </ul>
     <h3>目前的限制</h3>
     <ul class="steps">
@@ -2739,11 +2739,13 @@ var VISION = (function () {
 
   // ---------- 分析：用多個背景執行緒（iPad Pro M2 有 8 核心）平行模擬 ----------
   var pool = [], jobId = 0, busy = false, jobKind = '';
+  // 預設用全部核心：iPad Pro M2 是 8 核心（Safari 回報的數字可能比較小，至少用 8 個）；想省電可以改 4 或 2
+  function allCores() { return Math.max(1, Math.min(16, Math.max(navigator.hardwareConcurrency || 8, 8))); }
   function coreCount() {
-    var hc = navigator.hardwareConcurrency || 8;
     var want = +$('#cores').value || 0;
-    return Math.max(1, Math.min(16, want || Math.max(hc, 8)));
+    return want ? Math.min(want, allCores()) : allCores();
   }
+  if ($('#cores') && $('#cores').options[0]) $('#cores').options[0].text = '全部（' + allCores() + '）';
   function getPool(n) {
     if (pool.length === n && !busy) return pool;
     // 上一次還沒算完就有新的牌：舊的不要了，直接換一批新的執行緒
@@ -2779,7 +2781,8 @@ var VISION = (function () {
   function banAfterClaim(nm) {
     if (!nm || (nm.type !== 'chi' && nm.type !== 'pon') || nm.tile == null) return [];
     var tiles = AI.meldTiles(nm), t = null;
-    if (LASTD && Date.now() - LASTD.at < 20000 && tiles.indexOf(LASTD.t) >= 0) t = LASTD.t; // 剛剛別人打的那張
+    if (LASTQ && Date.now() - LASTQ.at < 30000 && tiles.indexOf(LASTQ.t) >= 0) t = LASTQ.t; // 遊戲問你要不要吃碰的那張
+    else if (LASTD && Date.now() - LASTD.at < 20000 && tiles.indexOf(LASTD.t) >= 0) t = LASTD.t; // 剛剛別人打的那張
     else if (nm.type === 'pon') t = nm.tile;
     if (t != null) return AI.claimBan(nm, t);
     // 不知道吃的是哪張：三種可能都排除（寧可少一個選擇，也不要建議遊戲不讓打的牌）
@@ -2809,7 +2812,9 @@ var VISION = (function () {
     if (cc && cc.rows && st.melds[0].length === cc.st.melds[0].length + 1) {
       var nm = st.melds[0][st.melds[0].length - 1];
       cc.rows.forEach(function (r) { r.opts.forEach(function (o) { if (o.discard != null && o.meld && o.meld.tile === nm.tile && (o.meld.type === nm.type || (o.meld.type !== 'chi' && nm.type !== 'chi'))) ADV.pre = { t: o.discard }; }); });
-      if (ADV.pre && handKeyOf(st) !== LOCK.key) LOCK = { key: handKeyOf(st), tile: ADV.pre.t, top: null, soft: true };
+      // 吃碰時說的「然後打○○」：吃碰完照樣建議那張（還在手上、遊戲也讓打的話），不要前後說得不一樣
+      if (ADV.pre && (st.ban || []).indexOf(ADV.pre.t) >= 0) ADV.pre = null;
+      if (ADV.pre && handKeyOf(st) !== LOCK.key) LOCK = { key: handKeyOf(st), tile: ADV.pre.t, top: null, soft: false, claim: true };
     }
     renderSimpleAdvice();
     var ws = getPool(coreCount());
@@ -2922,7 +2927,8 @@ var VISION = (function () {
     var flip = rows[0] && LOCK.top && ((LOCK.top.why === 'fold') !== (rows[0].why === 'fold'));
     if (key === LOCK.key && LOCK.tile != null && rows[0] && rows[0].tile !== LOCK.tile && !flip) {
       var i = rows.findIndex(function (x) { return x.tile === LOCK.tile; });
-      if (i > 0 && (!LOCK.soft || rows[i].vs <= rows[0].vs)) {
+      // 吃碰時說的那張：除非這次是因為危險要改打安全牌（棄胡、防守、這張太危險），不然照吃碰時說的
+      if (i > 0 && (!LOCK.soft || rows[i].vs <= rows[0].vs) && !(LOCK.claim && /^(fold|safe|risky)$/.test(rows[0].why || ''))) {
         var prev = rows.splice(i, 1)[0], src = LOCK.top || rows[0];
         TOPF.forEach(function (f) { prev[f] = src[f]; }); // 說明文字也照上一次的
         if (!LOCK.top) prev.why = rows[0].why;
@@ -2990,6 +2996,9 @@ var VISION = (function () {
   }
 
   // ---------- 簡單模式的建議：大字大牌，一眼看得到 ----------
+  // LASTQ：最近一次遊戲問你要不要吃碰時，被打出來的那張、那時你的手牌和副露數（用來推出你吃碰成的那組）
+  // AUTOM：這局你吃碰成的各組（照被叫的那張＋手上少掉的牌推出來；比副露讀牌準，萬字副露常常讀錯）
+  var LASTQ = null, AUTOM = [];
   var CLAIMQ = null, LASTD = null, SELFQ = null, MISLOG = {}; // CLAIMQ：遊戲正在問要不要吃碰（手牌變暗，亮著的是要用到的牌）；LASTD：剛剛誰打了什麼
   function seatDecision(r, s) { return allowedDecision(r, s === 3 ? r.up : r.other); }
   // 遊戲正在問這張：只建議遊戲有亮的按鈕（例如沒亮「槓」就不說槓）
@@ -3340,6 +3349,23 @@ var VISION = (function () {
 
   // ---------- 把讀到的東西變成牌局 ----------
   function lab(c) { return c && c.l >= 0 && c.l < 34 ? c.l : null; }
+  // 吃碰前的手牌 q.hand（13 張）和現在的手牌比，少掉的牌＋被叫的那張 q.t 能組成一組，就是你剛吃碰成的那組
+  function inferMeld(q, now) {
+    if (now.some(function (x) { return x == null; })) return null;
+    var c = MJ.toCounts(q.hand);
+    now.forEach(function (x) { c[x]--; }); // 現在手上的牌（槓的話含補的那張，會變成 -1）
+    var gone = [];
+    for (var t = 0; t < 34; t++) for (var k = 0; k < c[t]; k++) gone.push(t);
+    var add = 0; for (var u = 0; u < 34; u++) if (c[u] < 0) add -= c[u];
+    var x = q.t;
+    if (gone.length === 2 && add === 0 && gone[0] === x && gone[1] === x) return { type: 'pon', tile: x };
+    if (gone.length === 3 && add <= 1 && gone.every(function (y) { return y === x; })) return { type: 'mkong', tile: x };
+    if (gone.length === 2 && add === 0 && x < 27) {
+      var tri = gone.concat([x]).sort(function (a, b) { return a - b; });
+      if (tri[1] === tri[0] + 1 && tri[2] === tri[0] + 2 && Math.floor(tri[0] / 9) === Math.floor(tri[2] / 9)) return { type: 'chi', tile: tri[0] };
+    }
+    return null;
+  }
   function ownMeld(g) { // 自己的一組吃碰槓
     var ls = g.cells.map(lab).filter(function (x) { return x != null; });
     if (g.kind === 'akong') return ls.length ? { type: 'akong', tile: ls[0] } : null;
@@ -3423,7 +3449,7 @@ var VISION = (function () {
       ns = newState(); ns.roundWind = S.roundWind; ns.seatWind = seatChg ? rec.seat.l - 27 : S.seatWind; ns.dealer = S.dealer; ns.streak = S.streak; ns.riskWeight = S.riskWeight; ns.sims = S.sims; // 門風換了就直接用讀到的（不然下一張又會以為換局）
       if (wall != null) ns.wallLeft = wall;
       // 上一局的建議、鎖、棄胡都不要帶過來
-      FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMLOCK = { key: null, d: null };
+      FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMLOCK = { key: null, d: null }; AUTOM = []; LASTQ = null;
       ADV.r = null; ADV.pre = null; ADV.claim = null; ADV.claimKey = ''; jobId++; busy = false; // 上一局還在算的也不要了
       pendingDealer = true; addLog('—— 新的一局 ——');
     } else if (newHand && quiet) { if (rec.seat) stable('seat', rec.seat.l); return rec; } // 可能是新的一局：等下一張畫面確認，這張先不收（不要拿上一局的牌河、剩餘張數去算建議）
@@ -3437,6 +3463,7 @@ var VISION = (function () {
       var br = rec.hand.map(function (c) { return c.br ? (c.br[0] + c.br[1] + c.br[2]) / 3 : 0; }), mx = Math.max.apply(null, br.concat([1]));
       var light = rec.hand.filter(function (c, i) { return br[i] >= mx * 0.93; }).map(lab);
       CLAIMQ = { light: light, at: oldQ && oldQ.t === rec.popup.l && oldQ.s === rec.popup.p ? oldQ.at : Date.now(), t: rec.popup.l, s: rec.popup.p, opts: rec.prompt }; // 同一次詢問：時間不變（語音只念一次）
+      if (S.hand.length + 3 * S.melds[0].length === 13 && S.drawn == null) LASTQ = { t: rec.popup.l, s: rec.popup.p, at: Date.now(), hand: S.hand.slice(), mlen: S.melds[0].length };
     }
     // 輪到我時遊戲跳出的按鈕（自摸的「糊」、暗槓、加槓）
     var oldS = SELFQ; SELFQ = null;
@@ -3445,7 +3472,12 @@ var VISION = (function () {
     // 手牌、摸牌、自己的吃碰
     var hc = rec.hand, dc = rec.drawn, hLow = hc.filter(function (c) { return c.low; }).length + (dc && dc.low ? 1 : 0);
     // 自己的吃碰：讀不清的那組沿用之前的（你改過的優先）
-    var my = rec.melds0.map(function (g, j) { var o = S.melds[0][j]; return OVR.m[0][j] || ownMeld(g) || (o && o.tile != null ? o : null); }), myOK = my.every(function (m) { return m; });
+    // 剛吃碰完、多了一組：用「被叫的那張」＋「手上少掉的兩張（槓是三張）」推出這組，比讀副露準
+    if (LASTQ && Date.now() - LASTQ.at < 30000 && rec.melds0.length === LASTQ.mlen + 1 && !AUTOM[LASTQ.mlen] && !OVR.m[0][LASTQ.mlen] && hLow === 0 && !rec.revealed) {
+      var im = inferMeld(LASTQ, hc.map(lab).concat(dc ? [lab(dc)] : []));
+      if (im) { AUTOM[LASTQ.mlen] = im; addLog('你' + { chi: '吃', pon: '碰', mkong: '槓' }[im.type] + '：' + AI.meldTiles(im).map(MJ.tname).join('') + '（照被叫的牌和手上少掉的牌）'); }
+    }
+    var my = rec.melds0.map(function (g, j) { var o = S.melds[0][j]; return OVR.m[0][j] || AUTOM[j] || ownMeld(g) || (o && o.tile != null ? o : null); }), myOK = my.every(function (m) { return m; });
     var n = hc.length + (dc ? 1 : 0) + 3 * my.length;
     if (hc.length && !rec.revealed) {
       var hkey = hc.map(lab).join(',') + '|' + lab(dc) + '|' + JSON.stringify(my);
@@ -3757,7 +3789,7 @@ var VISION = (function () {
   }
   if ($('#sBigSteps')) { $('#sBigSteps').value = String(BIGCFG.steps); $('#sBigSteps').onchange = function () { BIGCFG.steps = +this.value; setBig(); }; }
   $('#sMore').onclick = function () { document.body.classList.toggle('adv'); };
-  function resetGame() { CB = { n: null, disc: 0, ban: [] }; FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
+  function resetGame() { CB = { n: null, disc: 0, ban: [] }; AUTOM = []; LASTQ = null; FOLD = false; FOLDCTX = null; LOCK = { key: '', tile: null, top: null, soft: false }; CLAIMQ = null; LASTD = null; SELFQ = null; MISLOG = {}; LASTP = [null, null, null, null]; ADV = { mode: 'none', r: null, claim: null, claimKey: '', handKey: '', msg: '' }; var keep = settingsOf(); S = newState(); applySettings(keep); LOG = []; RAW = [[], [], [], []]; MCLAIM = [[], [], [], []]; DISCN = [0, 0, 0, 0]; TL = []; ST = {}; pendingDealer = true; dealerSeen = false; prevDealer = null; streakPending = false; noBadgeN = 0; wallSeen = false; firstTurn = null; lastHand = []; lastDrawn = null; lastOpp = [null, [], [], []]; overTiles = []; OVR = newOvr(); lastRiv = [[], [], [], []]; renderLog(); }
 
   // 給自動測試用
   window.MJDEBUG = {
