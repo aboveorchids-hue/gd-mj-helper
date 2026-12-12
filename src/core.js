@@ -524,7 +524,7 @@ var MJ = (function () {
 
   return {
     tname: tname, isHonor: isHonor, isYao: isYao, isTerm: isTerm, suitOf: suitOf, numOf: numOf, zeros: zeros, toCounts: toCounts, sum: sum,
-    shanten: shanten, ukeire: ukeire, waits: waits, decompose: decompose, scoreHand: scoreHand, FAN: FAN, dealerBonus: dealerBonus, qualifies: qualifies
+    shanten: shanten, shantenStd: shantenStd, ukeire: ukeire, waits: waits, decompose: decompose, scoreHand: scoreHand, FAN: FAN, dealerBonus: dealerBonus, qualifies: qualifies
   };
 })();
 if (typeof module !== 'undefined') module.exports = MJ;

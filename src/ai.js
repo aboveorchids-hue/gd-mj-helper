@@ -204,7 +204,8 @@ var AI = (function () {
   // 他大概在做什麼（抽樣的比例）：門清多半是一般牌；吃碰過的，同一門的多半做混一色／清一色，全是碰的可能做碰碰和
   function oppStyles(st, s) {
     var ms = st.melds[s] || [], open = ms.some(function (x) { return x.type !== 'akong'; });
-    if (!open) return [{ k: 'gen', w: 0.86 }, { k: 'suit', w: 0.08, suit: null, hon: false }, { k: 'qd', w: 0.06 }];
+    var pmz = isPMZ(st);
+    if (!open) return pmz ? [{ k: 'gen', w: 0.92 }, { k: 'suit', w: 0.08, suit: null, hon: false }] : [{ k: 'gen', w: 0.86 }, { k: 'suit', w: 0.08, suit: null, hon: false }, { k: 'qd', w: 0.06 }];
     var suits = {}, hon = false, allPung = true;
     ms.forEach(function (x) {
       var t = x.tile != null ? x.tile : x.got;
@@ -213,8 +214,8 @@ var AI = (function () {
       if (t >= 27) hon = true; else suits[MJ.suitOf(t)] = 1;
     });
     var ks = Object.keys(suits).map(Number), res = [];
-    if (ks.length <= 1) res.push({ k: 'suit', w: 0.4, suit: ks.length ? ks[0] : null, hon: hon });
-    if (allPung) res.push({ k: 'pung', w: 0.2 });
+    if (ks.length <= 1) res.push({ k: 'suit', w: pmz ? 0.15 : 0.4, suit: ks.length ? ks[0] : null, hon: hon }); // 跑馬仔沒有番：不太會刻意做一色
+    if (allPung && !pmz) res.push({ k: 'pung', w: 0.2 }); // 跑馬仔不能吃，副露本來就全是碰：不代表在做碰碰和
     res.push({ k: 'gen', w: 1 - res.reduce(function (a, x) { return a + x.w; }, 0) });
     return res;
   }
@@ -280,7 +281,7 @@ var AI = (function () {
   var MODEL_MEMO = [];
   function oppModel(st, s, u, passed) {
     var ms = st.melds[s] || [], disc = st.discards[s] || [];
-    var key = JSON.stringify([s, disc, ms, oppWind(st, s), st.roundWind, st.dealer === s, u, passed]);
+    var pmz = isPMZ(st), key = JSON.stringify([s, disc, ms, oppWind(st, s), st.roundWind, st.dealer === s, u, passed, pmz]);
     for (var mi = 0; mi < MODEL_MEMO.length; mi++) if (MODEL_MEMO[mi].k === key) return MODEL_MEMO[mi].m;
     var k = ms.length, need = Math.max(0, 4 - k), open = ms.some(function (x) { return x.type !== 'akong'; });
     var styles = oppStyles(st, s), styleW = styles.map(function (x) { return x.w; }), rnd = hashRng(key);
@@ -318,8 +319,9 @@ var AI = (function () {
       var c = MJ.zeros();
       if (!buildHand(uu, c, rnd, need, sty.k, allow, pungMul, chowOK)) continue;
       var lw = 0; for (t = 0; t < 34; t++) if (c[t]) lw += c[t] * hl[t];
-      var wt = Math.exp(lw), waits = fastWaits(c, k === 0), valid = [], closed = !open;
-      for (i = 0; i < waits.length; i++) {
+      var wt = Math.exp(lw), waits = fastWaits(c, k === 0 && !pmz), valid = [], closed = !open;
+      if (pmz) waits.forEach(function (w) { valid.push({ t: w, fan: 1, top: '胡' }); }); // 跑馬仔沒有番數門檻：聽了就能胡
+      for (i = 0; i < waits.length && !pmz; i++) {
         var w = waits[i]; c[w]++;
         var qf = quickFan(c, melds, W, st.roundWind, closed, sty.k === 'qd');
         if (MJ.qualifies(qf.sure, isDealer)) valid.push({ t: w, fan: qf.f, top: qf.name }); // 大番就夠三番：不用細算
@@ -350,13 +352,14 @@ var AI = (function () {
   var DT_MEMO = [];
   function dangerTable(st, base, light) {
     var unseen = unseenCounts(st);
-    var key = base || light ? null : JSON.stringify([st.discards, st.melds.slice(1), st.flowers, st.roundWind, st.seatWind, st.dealer, st.streak, st.discN || null, (st.timeline || []).slice(-24), st.wallLeft, st.tenpai || null, unseen]);
+    var pmz = isPMZ(st);
+    var key = base || light ? null : JSON.stringify([pmz, st.discards, st.melds.slice(1), st.flowers, st.roundWind, st.seatWind, st.dealer, st.streak, st.discN || null, (st.timeline || []).slice(-24), st.wallLeft, st.tenpai || null, unseen]);
     if (key) for (var mi = 0; mi < DT_MEMO.length; mi++) if (DT_MEMO[mi].k === key) return DT_MEMO[mi].v;
     var res = { opp: [], perTile: [] }, db = MJ.dealerBonus(st.streak);
     for (var s = 1; s <= 3; s++) {
       var tp = tenpaiProb(st, s), ps = passedTiles(st, s), ws = [], tot = 0, t;
       for (t = 0; t < 34; t++) { ws[t] = waitWeight(st, s, t, unseen); tot += ws[t]; }
-      var heurFan = estOppFan(st, s), extra = (st.flowers[s] || 0) + (st.dealer === s || st.dealer === 0 ? db : 0);
+      var heurFan = pmz ? 1 : estOppFan(st, s), extra = pmz ? 0 : (st.flowers[s] || 0) + (st.dealer === s || st.dealer === 0 ? db : 0); // 跑馬仔：放槍一律賠 1 底
       var model = light ? null : base ? base.opp[s].model : (tp >= 0.04 ? oppModel(st, s, unseen, ps) : null);
       var open = (st.melds[s] || []).some(function (x) { return x.type !== 'akong'; });
       if (model && open && model.n) tp *= 0.6 + 0.4 * model.validFrac; // 吃碰過、又很難湊到三番：聽了也不一定能胡
@@ -366,14 +369,14 @@ var AI = (function () {
         var ph = tot > 0 ? Math.min(0.9, 2.2 * ws[t] / tot * 3) : 0;
         if (since[t]) ph *= 0.03;
         pw[t] = a * (model ? model.pw[t] : 0) + (1 - a) * ph;
-        fan[t] = model && model.fan[t] > 0 ? a * model.fan[t] + (1 - a) * heurFan : heurFan;
+        fan[t] = pmz ? 1 : model && model.fan[t] > 0 ? a * model.fan[t] + (1 - a) * heurFan : heurFan;
       }
-      var meanFan = model && model.n ? a * model.meanFan + (1 - a) * heurFan : heurFan;
+      var meanFan = pmz ? 1 : model && model.n ? a * model.meanFan + (1 - a) * heurFan : heurFan;
       var loss = meanFan + extra;
       var waitsTop = [];
       for (t = 0; t < 34; t++) if (pw[t] >= 0.08) waitsTop.push({ t: t, p: pw[t] });
       waitsTop.sort(function (x, y) { return y.p - x.p; });
-      res.opp[s] = { tenpai: tp, fan: Math.round(meanFan + (st.flowers[s] || 0)), loss: loss, threat: tp * loss / REF_LOSS, pw: pw, fanAt: fan, extra: extra, w: ws, tot: tot,
+      res.opp[s] = { tenpai: tp, fan: pmz ? 0 : Math.round(meanFan + (st.flowers[s] || 0)), loss: loss, threat: pmz ? tp : tp * loss / REF_LOSS, pw: pw, fanAt: fan, extra: extra, w: ws, tot: tot,
         tendency: suitTendency(st, s), model: model, pattern: model && model.share >= 0.3 ? model.pattern : null, waits: waitsTop.slice(0, 5), passed: ps.since };
     }
     for (var t2 = 0; t2 < 34; t2++) {
@@ -719,6 +722,7 @@ var AI = (function () {
     return defs.filter(function (d) { return d.pre <= Math.max(5, minPre + 3); });
   }
   function directions(st) {
+    if (isPMZ(st)) return []; // 跑馬仔沒有番數：不用看牌型
     var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
     var m = st.melds[0].length, n = all.length + 3 * m;
     if (n !== 13 && n !== 14) return null;
@@ -826,7 +830,147 @@ var AI = (function () {
   function rankKey(r) { return -r.vs * 1e7 + (r.q != null ? r.q : r.uke * 10 + Math.min(99, r.fan || 0) * 0.05); }
   function speedScore(r) { return rankKey(r) - (r.keep || 0) * 0.001; }
   // 一張候選牌的評估：c13＝打掉後的手牌
+  // ======================== 跑馬仔（st.rule === 'pmz'） ========================
+  // 只能碰、槓，不能吃；不用花牌；湊成 4 組＋1 對（或十三么）就能胡，不能胡七對、七星不靠；沒有番數
+  // 收分（底）：放槍 1（放槍的人付）；自摸 3（三家各 1）＋抽馬（每中 1 馬再 3）；搶槓 3（被搶的人付，沒有馬）
+  // 槓：大明槓 1.5（放槓的人付）、加槓 1.5（三家各 0.5）、暗槓 3（三家各 1）；贏家拿的抽 15%
+  function isPMZ(st) { return !!st && st.rule === 'pmz'; }
+  var PMZ_RAKE = 0.85, PMZ_MEMO = new Map(), PMZW_MEMO = new Map();
+  function pmzShanten(c, m) { // 一般牌型（4 組＋1 對）和十三么，不算七對、七星不靠
+    var key = c.join('') + m, v = PMZ_MEMO.get(key);
+    if (v !== undefined) return v;
+    var sh = MJ.shantenStd(c, m);
+    if (m === 0) {
+      var yk = 0, yp = 0;
+      for (var i = 0; i < 34; i++) if (MJ.isYao(i) && c[i] >= 1) { yk++; if (c[i] >= 2) yp = 1; }
+      sh = Math.min(sh, 13 - yk - yp);
+    }
+    if (PMZ_MEMO.size > 300000) PMZ_MEMO.clear();
+    PMZ_MEMO.set(key, sh);
+    return sh;
+  }
+  function pmzWaits(c, m) { // 13 張聽哪些牌
+    var key = c.join('') + m, v = PMZW_MEMO.get(key);
+    if (v !== undefined) return v;
+    var r = [];
+    for (var t = 0; t < 34; t++) { if (c[t] >= 4) continue; c[t]++; if (pmzShanten(c, m) === -1) r.push(t); c[t]--; }
+    if (PMZW_MEMO.size > 100000) PMZW_MEMO.clear();
+    PMZW_MEMO.set(key, r);
+    return r;
+  }
+  function pmzUkeire(c, m, unseen) {
+    var s0 = pmzShanten(c, m), list = [], total = 0;
+    for (var t = 0; t < 34; t++) {
+      if (c[t] >= 4) continue;
+      c[t]++; var s1 = pmzShanten(c, m); c[t]--;
+      if (s1 < s0) { var n = unseen ? unseen[t] : 4 - c[t]; if (n > 0) { list.push(t); total += n; } }
+    }
+    return { shanten: s0, tiles: list, count: total };
+  }
+  function shOf(st) { return isPMZ(st) ? pmzShanten : MJ.shanten; }
+  // 中馬的牌：看贏家是莊家的哪一家（莊家／莊家的下家／對家／上家）
+  var HORSE = [
+    [27, 0, 4, 8, 9, 13, 17, 18, 22, 26],   // 莊家：東、一五九
+    [28, 31, 32, 33, 1, 5, 10, 14, 19, 23], // 下家：南、中發白、二六
+    [29, 31, 32, 33, 2, 6, 11, 15, 20, 24], // 對家：西、中發白、三七
+    [30, 31, 32, 33, 3, 7, 12, 16, 21, 25]  // 上家：北、中發白、四八
+  ];
+  function horseSet(st, seat) { var d = st.dealer == null ? seat : st.dealer; return HORSE[((seat - d) % 4 + 4) % 4]; }
+  // seat 自摸的話平均中幾馬（after：自摸那張之後牌牆還剩幾張）
+  function horseHits(st, unseen, seat, after) {
+    var set = horseSet(st, seat), N = 0, M = 0;
+    for (var t = 0; t < 34; t++) { N += unseen[t]; if (set.indexOf(t) >= 0) M += unseen[t]; }
+    var p = N > 0 ? M / N : 40 / 136;
+    if (after <= 0) return 1;      // 最後一張自摸：算中 1 馬
+    if (after === 1) return 1 + p; // 倒數第二張：先中 1 馬，再看最後一張
+    return Math.min(4, after) * p;
+  }
+  // 我自摸、我胡別人放槍、別人自摸（我要付）各值幾底；贏的錢已扣 15%
+  function pmzValues(st, gp) {
+    var hits = horseHits(st, gp.unseen, 0, Math.max(0, (st.wallLeft || 0) - 1));
+    var Vt = 3 * (1 + hits) * PMZ_RAKE, Vr = PMZ_RAKE;
+    return { hits: hits, Vt: Vt, Vr: Vr, Vwin: 0.5 * Vt + 0.5 * Vr, otherTsumo: 1 + 4 * 40 / 136 };
+  }
+  // 這張打掉後：還差幾步、進張、聽牌等幾張（一向聽時：摸到後打最好的那張，平均聽幾張）、胡率、期望值
+  function evalPMZ(st, c13, m, gp, danger, opts) {
+    var unseen = gp.unseen, sh = pmzShanten(c13, m), t;
+    var r = { vs: sh, shanten: sh, stdShanten: sh, uke: 0, q: null, win: null, waits: null, ukeTiles: [], fan: 0, dir: '', dirFan: 0, exact: true, plans: [] };
+    if (sh <= 0) {
+      var W = 0, det = [];
+      pmzWaits(c13, m).forEach(function (w) { det.push({ t: w, n: unseen[w], how: 'ron', fan: 0 }); W += unseen[w]; });
+      r.uke = W; r.q = W; r.win = W; r.waits = det; r.ukeTiles = det.filter(function (x) { return x.n > 0; }).map(function (x) { return x.t; });
+    } else {
+      var U = 0, Q = 0;
+      for (t = 0; t < 34; t++) {
+        if (!unseen[t] || c13[t] >= 4) continue;
+        c13[t]++;
+        if (pmzShanten(c13, m) < sh) {
+          U += unseen[t]; r.ukeTiles.push(t);
+          if (sh === 1) { // 摸到這張以後打哪張聽最多張
+            var bw = 0;
+            for (var d = 0; d < 34; d++) {
+              if (!c13[d]) continue;
+              c13[d]--;
+              if (pmzShanten(c13, m) === 0) {
+                var Wd = 0; pmzWaits(c13, m).forEach(function (w) { Wd += Math.max(0, unseen[w] - (w === t ? 1 : 0)); });
+                if (Wd > bw) bw = Wd;
+              }
+              c13[d]++;
+            }
+            Q += unseen[t] * bw;
+          }
+        }
+        c13[t]--;
+      }
+      r.uke = U;
+      if (sh === 1) { r.q = Q; r.win = U > 0 ? Q / U : 0; }
+    }
+    r.wait = sh === 0 ? r.uke : 0;
+    var w0 = sh === 0 ? r.uke : sh === 1 && r.win > 0 ? r.win : 5 * gp.N / 123, pv = pmzValues(st, gp);
+    r.pWin = r.pFast = sh < 0 ? 1 : winProb(sh, r.uke, w0, gp, opts.T);
+    r.avgFan = 0; r.V = pv.Vwin; r.ev = r.pWin * r.V; r.f = 1; r.se = 0;
+    return r;
+  }
+  // 跑馬仔的打牌順序：先比快（向聽），一樣快的比期望值（胡的機會×胡了平均拿幾底 − 這張放槍要賠的 1 底）；不棄胡
+  function finishPMZ(rows, st) {
+    rows.forEach(function (r) { r.score = -r.vs * 1e7 + (r.q != null ? r.q : r.uke) * 10; r.evNet = r.ev - (r.riskRaw || 0); });
+    var fast = rows.slice().sort(function (a, b) { return b.score - a.score; })[0];
+    rows.sort(function (a, b) { return a.vs !== b.vs ? a.vs - b.vs : b.evNet - a.evNet; });
+    var top = rows[0];
+    top.why = top.tile !== fast.tile && top.pDeal < fast.pDeal - 0.005 ? 'pmzsafe' : 'fast';
+    top.fastTile = fast.tile; top.riskOf = fast.pDeal; top.fastDRisk = fast.dRisk; top.foldReason = null; top.fastVs = fast.vs; top.gain = null;
+    rows.forEach(function (r) { r.close = r !== top && r.vs === top.vs && r.evNet >= top.evNet - 0.03 * Math.max(1, Math.abs(top.evNet)); });
+    return rows;
+  }
+  // 別人放槍給你：胡（1 底；搶槓 3 底）還是不胡、等自摸？不胡會過水到你下次摸牌
+  // before：輪到你摸牌前，還有幾家要打牌（這段時間過水不能胡）
+  function pmzSkipEV(st, gp, danger, W, before) {
+    var vals = pmzValues(st, gp), N = gp.N, T = gp.T;
+    var pt = Math.min(0.5, W / N), pr = Math.min(0.4, W / N * 0.8), h = gp.haz / 3;
+    var pD = 0, nn = 0;
+    for (var t = 0; t < 34; t++) if (gp.unseen[t]) { pD += danger.perTile[t].p * gp.unseen[t]; nn += gp.unseen[t]; }
+    pD = nn ? pD / nn : 0.03;
+    var S = 1, ev = 0, o;
+    for (o = 0; o < before; o++) { ev -= S * h * 0.5 * vals.otherTsumo; S *= 1 - h; }
+    for (var k = 0; k < T; k++) {
+      var hk = Math.min(0.15, h * (1 + 0.1 * k)), dk = Math.min(0.3, pD * (1 + 0.1 * k)); // 越後面越多人聽牌：別人胡、我放槍的機會都變大
+      ev += S * pt * vals.Vt; S *= 1 - pt;   // 我摸牌：自摸
+      ev -= S * dk; S *= 1 - dk;             // 我打牌：放槍
+      for (o = 0; o < 3; o++) {             // 三家各打一張：別人胡（一半自摸要我付）、或打出我等的牌（我胡）
+        ev -= S * hk * 0.5 * vals.otherTsumo; S *= 1 - hk;
+        ev += S * pr * vals.Vr; S *= 1 - pr;
+      }
+    }
+    return ev;
+  }
+  // 胡還是等自摸：等自摸的期望值要明顯比較高（1.3 倍＋0.1 底）才不胡；seat：誰放槍；rob：搶槓（3 底）
+  function pmzRonChoice(row, seat, rob) {
+    var pr = row && row.pmzRon; if (!pr) return null;
+    var ronV = rob ? pr.rob : pr.ron, sk = pr.skip[seat >= 1 && seat <= 3 ? seat : 1];
+    return { skip: sk >= ronV * 1.3 + 0.1, ronV: ronV, skipV: sk, W: pr.W };
+  }
   function evalDiscard(st, c13, m, gp, danger, opts) {
+    if (isPMZ(st)) return evalPMZ(st, c13, m, gp, danger, opts);
     var defs = opts.defs || liveDefs(st, c13, m);
     var vi = validInfo(st, c13, m, gp.unseen, defs, opts.memo || new Map());
     var r = { vs: vi.vs, shanten: vi.vs, stdShanten: vi.s, uke: vi.uke, q: vi.q, win: vi.win, waits: vi.waits || null, ukeTiles: vi.tiles, fan: vi.fan, dir: vi.target, dirFan: Math.round(vi.fan * 10) / 10, exact: !!vi.exact };
@@ -891,18 +1035,21 @@ var AI = (function () {
     var danger = dangerTable(st), gp = gameParams(st, danger), unseen = gp.unseen;
     var tp = [0, danger.opp[1].tenpai, danger.opp[2].tenpai, danger.opp[3].tenpai];
     var rw = st.riskWeight == null ? 1.2 : st.riskWeight, open = isOpen(st.melds[0]);
-    var tsumo = null;
-    if (st.drawn != null && MJ.shanten(c14, m) === -1) {
+    var tsumo = null, pmz = isPMZ(st), SHF = shOf(st);
+    if (pmz && st.drawn != null && pmzShanten(c14, m) === -1) {
+      var hv = horseHits(st, unseen, 0, Math.max(0, st.wallLeft || 0));
+      tsumo = { ok: true, fan: 0, pmz: true, hits: hv, pay: 3 * (1 + hv) * PMZ_RAKE };
+    } else if (!pmz && st.drawn != null && MJ.shanten(c14, m) === -1) {
       var last = tableCounts(st)[st.drawn] === 3;
       tsumo = winValue(st, { hand: all, melds: st.melds[0], winTile: st.drawn, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: st.wallLeft <= 0, lastTile: last }, st.flowers[0] || 0);
       if (tsumo) tsumo.detail = MJ.scoreHand({ hand: all, melds: st.melds[0], winTile: st.drawn, selfDraw: true, seatWind: st.seatWind, roundWind: st.roundWind, haitei: st.wallLeft <= 0, lastTile: last });
     }
     var list = [];
-    for (var t = 0; t < 34; t++) if (c14[t] && !banned(st, t)) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
+    for (var t = 0; t < 34; t++) if (c14[t] && !banned(st, t)) { c14[t]--; list.push({ tile: t, s: SHF(c14, m) }); c14[t]++; }
     if (!list.length) return { error: '手上的牌都是剛吃碰完不能打的牌' };
     var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
     if (opts.only) list = list.filter(function (x) { return opts.only.indexOf(x.tile) >= 0; });
-    var defs = liveDefs(st, c14, m), memo = new Map();
+    var defs = pmz ? [] : liveDefs(st, c14, m), memo = new Map();
     var rows = list.map(function (x) {
       var c13 = c14.slice(); c13[x.tile]--;
       var near = x.s <= minS + 1;
@@ -916,7 +1063,7 @@ var AI = (function () {
     });
     var kong = null;
     if (!opts.only) { finish(rows, st); kong = kongAdvice(st, rows); }
-    return { rows: rows, danger: danger, tsumo: tsumo, shanten14: MJ.shanten(c14, m), unseen: unseen, df: gp.df, open: open, maxTp: gp.maxTp, kong: kong };
+    return { rows: rows, danger: danger, tsumo: tsumo, shanten14: SHF(c14, m), unseen: unseen, df: gp.df, open: open, maxTp: gp.maxTp, kong: kong, rule: pmz ? 'pmz' : 'gd' };
   }
   // 剛吃碰完：遊戲不讓打的牌（st.ban）
   function banned(st, t) { return !!(st.ban && st.ban.indexOf(t) >= 0); }
@@ -952,6 +1099,19 @@ var AI = (function () {
       r.riskRaw = k.kind === 'addkong' ? d.risk : 0; r.pDeal = k.kind === 'addkong' ? d.p : 0; r.dRisk = r.riskRaw / REF_LOSS; // 加槓：那張可能被搶槓
       return { kind: k.kind, tile: k.tile, r: r };
     });
+    if (isPMZ(st)) { // 跑馬仔：暗槓三家各付 1 底、加槓三家各付 0.5 底（被搶槓的話你一個人付 3 底，槓也不算）
+      var ref = top.ev - (top.riskRaw || 0), pb = null;
+      opts.forEach(function (o) {
+        o.bonus = (o.kind === 'akong' ? 3 : 1.5) * PMZ_RAKE;
+        o.rob = o.kind === 'addkong' ? danger.perTile[o.tile].p * (3 + o.bonus) : 0;
+        o.gain = o.bonus - o.rob + o.r.ev - ref;
+        if (!pb || o.gain > pb.gain) pb = o;
+      });
+      var po = { kind: pb.kind, tile: pb.tile, vs: pb.r.vs, fan: 0, pDeal: pb.kind === 'addkong' ? danger.perTile[pb.tile].p : 0, bonus: pb.bonus, pmz: true };
+      if (pb.gain > 0.05) { po.action = pb.kind; po.why = 'pmz'; }
+      else { po.action = 'none'; po.why = pb.rob > pb.bonus * 0.5 ? 'chankan' : 'slow'; }
+      return po;
+    }
     var b = opts.sort(function (x, y) { return rankKey(y.r) - rankKey(x.r); })[0], out = { kind: b.kind, tile: b.tile, vs: b.r.vs, fan: b.r.fan, pDeal: b.r.pDeal };
     // 加槓：那張很危險（聽牌時放槍損失 0.2、其他 0.12 倍一般大小以上）就不加，免得被搶槓
     if (b.kind === 'addkong' && b.r.dRisk > (top.vs === 0 ? RISKY0 : RISKY1)) { out.action = 'none'; out.why = 'chankan'; return out; }
@@ -981,6 +1141,7 @@ var AI = (function () {
   }
   function defending(maxTh, bestVs, st) { return !!(st && st.folded) || !!foldReason(st, bestVs, maxTh); }
   function finish(rows, st) {
+    if (isPMZ(st)) return finishPMZ(rows, st);
     if (!rows.length) return rows;
     rows.forEach(function (r) { r.score = speedScore(r); });
     var bestVs = Math.min.apply(null, rows.map(function (r) { return r.vs; })), maxTh = rows[0].maxThreat != null ? rows[0].maxThreat : (rows[0].maxTp || 0);
@@ -1027,7 +1188,8 @@ var AI = (function () {
   function candidates(st) {
     var all = st.hand.slice(); if (st.drawn != null) all.push(st.drawn);
     var c14 = MJ.toCounts(all), m = st.melds[0].length, list = [], open = isOpen(st.melds[0]);
-    for (var t = 0; t < 34; t++) if (c14[t] && !banned(st, t)) { c14[t]--; list.push({ tile: t, s: MJ.shanten(c14, m) }); c14[t]++; }
+    var SHF = shOf(st);
+    for (var t = 0; t < 34; t++) if (c14[t] && !banned(st, t)) { c14[t]--; list.push({ tile: t, s: SHF(c14, m) }); c14[t]++; }
     if (!list.length) return [];
     var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
     list.forEach(function (x) { x.cost = x.s > minS + 1 ? 0.05 : (open ? (x.s === minS ? 2 : 1) : 0.3) + (x.s === 1 ? 0.5 : 0); });
@@ -1041,13 +1203,15 @@ var AI = (function () {
     var m = st.melds[0].length;
     if (st.drawn != null || st.hand.length + 3 * m !== 13) return null;
     var c = MJ.toCounts(st.hand), unseen = unseenCounts(st);
+    if (isPMZ(st)) { var gp = gameParams(st, dangerTable(st, null, true)), pr = evalPMZ(st, c, m, gp, null, { T: gp.T }); return { vs: pr.vs, uke: pr.uke, fan: 0, tiles: pr.ukeTiles, waits: pr.waits, pmz: true }; }
     var vi = validInfo(st, c, m, unseen, liveDefs(st, c, m), new Map());
     return { vs: vi.vs, uke: vi.uke, fan: vi.fan, tiles: vi.tiles || null, waits: vi.waits || null };
   }
   function claimPlan(st) {
     var m = st.melds[0].length;
     if (st.drawn != null || st.hand.length + 3 * m !== 13) return null;
-    var c = MJ.toCounts(st.hand), unseen = unseenCounts(st), s0 = MJ.shanten(c, m), tb = tableCounts(st);
+    var pmz = isPMZ(st), SHF = shOf(st);
+    var c = MJ.toCounts(st.hand), unseen = unseenCounts(st), s0 = SHF(c, m), tb = tableCounts(st);
     var isDealer = st.dealer === 0, db = MJ.dealerBonus(st.streak), fl = st.flowers[0] || 0;
     var tiles = [];
     for (var t = 0; t < 34; t++) {
@@ -1055,7 +1219,8 @@ var AI = (function () {
       var e = { tile: t, ron: null, opts: [] };
       if (c[t] < 4) {
         c[t]++;
-        if (MJ.shanten(c, m) === -1) {
+        if (pmz && pmzShanten(c, m) === -1) e.ron = { fan: 0, ok: true, pmz: true, list: [], pay: PMZ_RAKE };
+        else if (!pmz && MJ.shanten(c, m) === -1) {
           var r = MJ.scoreHand({ hand: toList(c), melds: st.melds[0], winTile: t, selfDraw: false, seatWind: st.seatWind, roundWind: st.roundWind, lastTile: tb[t] === 3, haitei: st.wallLeft <= 0 });
           if (r) e.ron = { fan: r.fan, ok: MJ.qualifies(r.fan, isDealer), list: r.list, pay: r.fan + fl + (isDealer ? db : 0), payFromDealer: r.fan + fl + db };
         }
@@ -1063,7 +1228,7 @@ var AI = (function () {
       }
       if (c[t] >= 2) e.opts.push({ kind: 'pon', use: [t, t], meld: { type: 'pon', tile: t } });
       if (c[t] >= 3) e.opts.push({ kind: 'kong', use: [t, t, t], meld: { type: 'mkong', tile: t } });
-      if (t < 27) { // 吃：只有上家打的才能吃
+      if (t < 27 && !pmz) { // 吃：只有上家打的才能吃（跑馬仔不能吃）
         var n = MJ.numOf(t);
         [[-2, -1], [-1, 1], [1, 2]].forEach(function (d) {
           if (n + d[0] < 1 || n + d[1] > 9) return;
@@ -1081,7 +1246,7 @@ var AI = (function () {
     var hand = st.hand.slice();
     o.use.forEach(function (x) { var k = hand.indexOf(x); if (k >= 0) hand.splice(k, 1); });
     var melds = st.melds.map(function (ms, i) { return i === 0 ? ms.concat([o.meld]) : ms; });
-    return { hand: hand, drawn: null, melds: melds, discards: st.discards, flowers: st.flowers, roundWind: st.roundWind, seatWind: st.seatWind, dealer: st.dealer, streak: st.streak, wallLeft: st.wallLeft, tenpai: st.tenpai, riskWeight: st.riskWeight, sims: st.sims, discN: st.discN, timeline: st.timeline, folded: st.folded, bigGain: st.bigGain, bigSteps: st.bigSteps };
+    return { hand: hand, drawn: null, melds: melds, discards: st.discards, flowers: st.flowers, roundWind: st.roundWind, seatWind: st.seatWind, dealer: st.dealer, streak: st.streak, wallLeft: st.wallLeft, tenpai: st.tenpai, riskWeight: st.riskWeight, sims: st.sims, discN: st.discN, timeline: st.timeline, folded: st.folded, bigGain: st.bigGain, bigSteps: st.bigSteps, rule: st.rule };
   }
   // 那張牌被打出去了（不叫的話它就在牌河裡）
   function minusTile(st, t) { var s2 = JSON.parse(JSON.stringify(st)); s2.discards[1] = s2.discards[1].concat([t]); return s2; }
@@ -1104,7 +1269,8 @@ var AI = (function () {
       e.opts.forEach(function (o, oi) {
         if (o.kind === 'kong') { units.push({ key: 'k' + e.tile + '_' + oi, kind: 'kong', t: e.tile, oi: oi, cost: 1 }); return; }
         var s2 = afterClaim(st, o), c2 = MJ.toCounts(s2.hand), unseen2 = unseenCounts(s2), list = [], ban = claimBan(o.meld, e.tile);
-        for (var d = 0; d < 34; d++) if (c2[d] && ban.indexOf(d) < 0) { c2[d]--; var uk = MJ.ukeire(c2, m + 1, unseen2); list.push({ d: d, s: uk.shanten, uke: uk.count }); c2[d]++; }
+        var UKF = isPMZ(st) ? pmzUkeire : MJ.ukeire;
+        for (var d = 0; d < 34; d++) if (c2[d] && ban.indexOf(d) < 0) { c2[d]--; var uk = UKF(c2, m + 1, unseen2); list.push({ d: d, s: uk.shanten, uke: uk.count }); c2[d]++; }
         if (!list.length) { o.skip = true; return; } // 手上剩的都是不能打的牌：不能這樣叫
         var minS = Math.min.apply(null, list.map(function (x) { return x.s; }));
         o.minS = minS;
@@ -1150,6 +1316,12 @@ var AI = (function () {
   function claimChoice(row, list) {
     var sc = list.filter(function (x) { return x.score != null; }).sort(function (a, b) { return b.score - a.score; });
     if (!sc.length || !row.pass) return { action: 'pass', best: sc[0] || null, close: false };
+    if (row.pmz) { // 跑馬仔：碰了變快就碰；大明槓有 1.5 底：不會變慢就槓，慢一步但胡的機會少的不到 1.5 底也槓
+      var kb = sc.filter(function (x) { return x.kind === 'kong'; })[0], pb = sc.filter(function (x) { return x.kind === 'pon'; })[0], pv0 = row.pass.vs;
+      if (kb && (kb.vs <= pv0 || (kb.vs === pv0 + 1 && ((row.pass.pWin || 0) - (kb.pWin || 0)) * (row.vwin || 1) < 1.5 * PMZ_RAKE))) return { action: 'kong', best: kb, close: false, why: 'pmzkong' };
+      if (pb && pb.vs < pv0) return { action: 'pon', best: pb, close: false };
+      return { action: 'pass', best: sc[0], close: false };
+    }
     var b = sc[0], pv = row.pass.vs, bc = row.big || bigCfg(null);
     if (row.defend) return { action: 'pass', best: b, close: false, why: 'safe' };
     var go = b.kind === 'kong' ? b.vs <= pv : b.vs < pv;
@@ -1189,7 +1361,15 @@ var AI = (function () {
         }
         row.opts.push(x);
       });
-      row.defend = !!row.pass && defending(gp.maxThreat, row.pass.vs, st); row.big = bigCfg(st);
+      row.defend = !!row.pass && !isPMZ(st) && defending(gp.maxThreat, row.pass.vs, st); row.big = bigCfg(st);
+      if (isPMZ(st)) {
+        row.pmz = true; row.vwin = pmzValues(st, gp).Vwin;
+        if (e.ron && e.ron.ok) { // 胡 or 等自摸：看是誰放槍（輪到你摸牌前還有幾家要打）
+          var hc = MJ.toCounts(st.hand), W = 0;
+          pmzWaits(hc, m).forEach(function (w) { W += Math.max(0, gp.unseen[w] - (w === e.tile ? 1 : 0)); });
+          row.pmzRon = { ron: PMZ_RAKE, rob: 3 * PMZ_RAKE, W: W, skip: [null, pmzSkipEV(st, gp, danger, W, 2), pmzSkipEV(st, gp, danger, W, 1), pmzSkipEV(st, gp, danger, W, 0)] };
+        }
+      }
       row.up = claimChoice(row, row.opts.filter(function (x) { return x.kind !== 'kong'; })); // 上家打的：只能吃、碰（這個遊戲不能槓上家的牌）
       row.other = claimChoice(row, row.opts.filter(function (x) { return x.kind !== 'chi'; }));
       row.best = row.up.best; row.close = row.up.close;
@@ -1198,6 +1378,6 @@ var AI = (function () {
     });
   }
   return { handStatus: handStatus, tableCounts: tableCounts, advise: advise, directions: directions, finish: finish, candidates: candidates, dangerTable: dangerTable, tenpaiProb: tenpaiProb, unseenCounts: unseenCounts, meldTiles: meldTiles, estOppFan: estOppFan,
-    claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, claimChoice: claimChoice, claimBan: claimBan, kongAdvice: kongAdvice, afterClaim: afterClaim, winProb: winProb, gameParams: gameParams };
+    claimPlan: claimPlan, claimEval: claimEval, claimSummary: claimSummary, claimChoice: claimChoice, claimBan: claimBan, kongAdvice: kongAdvice, isPMZ: isPMZ, pmzValues: pmzValues, pmzRonChoice: pmzRonChoice, afterClaim: afterClaim, winProb: winProb, gameParams: gameParams };
 })();
 if (typeof module !== 'undefined') module.exports = AI;
