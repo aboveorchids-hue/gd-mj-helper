@@ -502,6 +502,7 @@
     if (!q || !d || d.action === 'pass' || d.action === 'ron') return d;
     var ok = { chi: q.opts.chi, pon: q.opts.pon, kong: q.opts.kong };
     if (!ok.chi && !ok.pon && !ok.kong) return d; // 按鈕都沒讀到：不知道，照算的
+    if (pmzOn() && ok.chi) return d; // 跑馬仔沒有「上」：讀到「上」亮著，一定是按鈕讀錯（位置或顏色跟廣東桌不一樣），照算的
     if (ok[d.action]) return d;
     return AI.claimChoice(r, r.opts.filter(function (x) { return ok[x.kind]; })); // 只在亮著的按鈕裡，照同一套規則再選一次
   }
@@ -537,26 +538,42 @@
   var CLAIMLOCK = { key: null, d: null };
   // 跑馬仔搶槓：打這張的人本來碰了這張（他在加槓）
   function isRob(t, seat) { return seat >= 1 && seat <= 3 && (S.melds[seat] || []).some(function (x) { return x.type === 'pon' && x.tile === t; }); }
+  // 遊戲問要不要吃碰胡時，小助手怎麼說：每次問只記一次（附讀到的按鈕、手牌），之後回頭查為什麼這樣建議
+  var CLOG = '', ALOG = '';
+  function claimLog(r, seat, text) {
+    var q = gameAsking(r.tile); if (!q) return;
+    var key = q.at + '|' + r.tile; if (CLOG === key) return; CLOG = key;
+    var lit = [['chi', '上'], ['pon', '碰'], ['kong', '槓'], ['win', '糊']].filter(function (x) { return q.opts[x[0]]; }).map(function (x) { return x[1]; }).join('、') || '沒讀到';
+    addLog('遊戲問：' + (seat == null || seat < 0 ? '別人' : SEATS[seat]) + '打 ' + MJ.tname(r.tile) + '（遊戲亮著：' + lit + '）→ 小助手：' + text + '。' + handDesc());
+  }
+  var BTN = { chi: '上', pon: '碰', kong: '槓' };
   function bannerFor(r, seat) { // seat：誰打的（不知道時給 null）
     var t = tileHTML(r.tile, 'big');
     var who = seat == null || seat < 0 ? '別人打' : SEATS[seat] + '打';
     checkRonMismatch(r);
     if (ronOK(r) && r.pmzRon) { // 跑馬仔：胡 or 等自摸
       var pc = AI.pmzRonChoice(r, seat, isRob(r.tile, seat));
+      claimLog(r, seat, pc.skip ? '不胡，等自摸（等自摸約 ' + pc.skipV.toFixed(1) + ' 底、胡這張 ' + pc.ronV.toFixed(2) + ' 底）' : '胡');
       if (pc.skip) return '<div class="banner no">' + who + ' ' + t + '<span class="bw">不胡，等自摸</span><span class="bs">還聽 ' + pc.W + ' 張：等自摸平均約 ' + pc.skipV.toFixed(1) + ' 底，胡這張只拿 ' + pc.ronV.toFixed(2) + ' 底（不胡要等你下次摸牌後才能再胡）</span></div>';
       return '<div class="banner ron">' + who + ' ' + t + '<span class="bw">胡！</span><span class="bs">' + (isRob(r.tile, seat) ? '搶槓：被搶的人付 3 底' : '拿 1 底；等自摸平均只有 ' + pc.skipV.toFixed(1) + ' 底') + '</span></div>';
     }
-    if (ronOK(r)) return '<div class="banner ron">' + who + ' ' + t + '<span class="bw">胡！</span><span class="bs">' + (r.ron && r.ron.ok ? (r.ron.pmz ? '拿 1 底' : r.ron.fan + ' 番') : '遊戲說可以胡') + '</span></div>';
-    if (ronState(r) === 'check') return '<div class="banner wait">' + who + ' ' + t + '<span class="bw">糊？</span><span class="bs">遊戲好像可以糊，但小助手讀到的手牌胡不了：請看遊戲的「糊」有沒有亮</span></div>';
+    if (ronOK(r)) { claimLog(r, seat, '胡'); return '<div class="banner ron">' + who + ' ' + t + '<span class="bw">胡！</span><span class="bs">' + (r.ron && r.ron.ok ? (r.ron.pmz ? '拿 1 底' : r.ron.fan + ' 番') : '遊戲說可以胡') + '</span></div>'; }
+    if (ronState(r) === 'check') { claimLog(r, seat, '糊？（遊戲好像可以糊，但讀到的手牌胡不了）'); return '<div class="banner wait">' + who + ' ' + t + '<span class="bw">糊？</span><span class="bs">遊戲好像可以糊，但小助手讀到的手牌胡不了：請看遊戲的「糊」有沒有亮</span></div>'; }
+    var d0 = seat === 3 ? r.up : r.other; // 小助手自己算的（還沒看遊戲亮了哪些按鈕）
     var d = seat == null || seat < 0 ? allowedDecision(r, r.other) : seatDecision(r, seat); // 不知道誰打的、或不是上家打的：只能碰槓
     if (!r.pass && r.opts.some(function (x) { return !x.skip; })) return '<div class="banner wait">' + who + ' ' + t + '<span class="bs">還在算…</span></div>';
     // 遊戲還在問同一張：第一次說的就不改（中途重算不換說法）
     var qk = CLAIMQ ? [CLAIMQ.s, CLAIMQ.t, CLAIMQ.at, r.tile, seat].join('|') : null;
-    if (qk && CLAIMLOCK.key === qk) d = CLAIMLOCK.d; else if (qk) CLAIMLOCK = { key: qk, d: d };
-    if (d.action === 'pass') return '<div class="banner no">' + who + ' ' + t + '<span class="bw">過</span><span class="bs">' + (d.why === 'safe' ? '有人很可能聽了，先不叫' : d.why === 'big' ? '叫了比較快，但不叫留著做' + (d.plan && !d.plan.fast ? d.plan.name : '大') + (d.plan ? '（約 ' + Math.round(d.plan.fan) + ' 番）' : '') + '，' + (d.gain ? '期望值高 ' + Math.round((d.gain - 1) * 100) + '%' : '期望值比較高') : d.why === 'pmzslow' ? '槓了慢太多，少掉的胡牌機會比槓拿的 1.5 底還多' : '叫了也沒有更快') + '</span></div>';
+    if (qk && CLAIMLOCK.key === qk) { d = CLAIMLOCK.d; d0 = CLAIMLOCK.d0 || d0; } else if (qk) CLAIMLOCK = { key: qk, d: d, d0: d0 };
+    // 小助手算要叫，但讀到遊戲那個按鈕沒亮，只好改說別的：寫出來（多半是按鈕讀錯，或遊戲真的不給叫）
+    var btnNote = d0 && d0.action !== 'pass' && d0.action !== d.action && BTN[d0.action] ? '小助手算' + ACT[d0.action] + '比較好，但讀到遊戲的「' + BTN[d0.action] + '」沒亮' : '';
+    var dtext = d.action === 'pass' ? '過' : ACT[d.best.kind] + (d.best.discard != null ? '，然後打 ' + MJ.tname(d.best.discard) : '');
+    var PWHY = { safe: '有人很可能聽了，先不叫', big: '留著做大', pmzslow: '槓了慢太多' };
+    claimLog(r, seat, dtext + (btnNote ? '（' + btnNote + '）' : d.action === 'pass' ? '（' + (PWHY[d.why] || '叫了也沒有更快') + '）' : ''));
+    if (d.action === 'pass') return '<div class="banner no">' + who + ' ' + t + '<span class="bw">過</span><span class="bs">' + (btnNote ? btnNote : d.why === 'safe' ? '有人很可能聽了，先不叫' : d.why === 'big' ? '叫了比較快，但不叫留著做' + (d.plan && !d.plan.fast ? d.plan.name : '大') + (d.plan ? '（約 ' + Math.round(d.plan.fan) + ' 番）' : '') + '，' + (d.gain ? '期望值高 ' + Math.round((d.gain - 1) * 100) + '%' : '期望值比較高') : d.why === 'pmzslow' ? '槓了慢太多，少掉的胡牌機會比槓拿的 1.5 底還多' : '叫了也沒有更快') + '</span></div>';
     var b = d.best;
     return '<div class="banner go">' + who + ' ' + t + '<span class="bw">' + ACT[b.kind] + '！</span>' + (b.kind === 'chi' ? '<span class="bs">用 ' + b.use.map(function (x) { return tileHTML(x, 'mid'); }).join('') + '</span>' : '') +
-      (b.discard != null ? '<span class="bs">然後打</span>' + tileHTML(b.discard, 'big') : '') + (b.vs != null ? '<span class="bs">（' + (b.vs === 0 ? '叫了就聽牌' : '叫了 ' + b.vs + ' 向聽') + (d.why === 'big' ? '；沒有比較快，但番大很多，' + (d.gain ? '期望值高 ' + Math.round((d.gain - 1) * 100) + '%' : '期望值比較高') : d.why === 'pmzkong' ? '；放槓的人付 1.5 底' : '') + '）</span>' : '') + '</div>';
+      (b.discard != null ? '<span class="bs">然後打</span>' + tileHTML(b.discard, 'big') : '') + (b.vs != null ? '<span class="bs">（' + (b.vs === 0 ? '叫了就聽牌' : '叫了 ' + b.vs + ' 向聽') + (d.why === 'big' ? '；沒有比較快，但番大很多，' + (d.gain ? '期望值高 ' + Math.round((d.gain - 1) * 100) + '%' : '期望值比較高') : d.why === 'pmzkong' ? '；放槓的人付 1.5 底' : '') + '）</span>' : '') + (btnNote ? '<span class="bs">（' + btnNote + '）</span>' : '') + '</div>';
   }
   function focusRows(rows) { // 遊戲正在問的那張；不然就是剛剛別人打的那張
     var res = [];
@@ -670,6 +687,8 @@
       else {
         var top = r.rows[0];
         checkTsumoMismatch(r);
+        var ak = handKeyOf(S) + '|' + top.tile + '|' + (r.kong ? r.kong.action : '') + '|' + tsumoOK(r);
+        if (ak !== ALOG) { ALOG = ak; addLog('小助手：' + (tsumoOK(r) ? '自摸！' : (r.kong && (r.kong.action === 'akong' || r.kong.action === 'addkong') ? KNAME[r.kong.action] + ' ' + MJ.tname(r.kong.tile) + '，不槓的話' : '') + '打 ' + MJ.tname(top.tile) + '（' + whyText(r).split('・')[0] + '）')); }
         if (tsumoOK(r)) h += '<div class="banner ron"><span class="bw">自摸！</span><span class="bs">' + (r.tsumo && r.tsumo.ok ? (r.tsumo.pmz ? '3 底＋抽馬（平均中 ' + r.tsumo.hits.toFixed(1) + ' 馬）' : r.tsumo.fan + ' 番＋花 ' + (S.flowers[0] || 0)) : '遊戲說可以胡') + '</span></div>';
         else if (r.tsumo && r.tsumo.ok && SELFQ) h += '<div class="sWarn">小助手算' + (r.tsumo.pmz ? '可以胡' : ' ' + r.tsumo.fan + ' 番') + '，但遊戲沒有給胡（已記進牌局紀錄）</div>';
         voiceDiscard(r);
@@ -684,7 +703,10 @@
       var c = ADV.claim, rows = c.rows || c.plan.tiles.map(function (e) { return { tile: e.tile, ron: e.ron, opts: e.opts.map(function (o) { return { kind: o.kind, use: o.use, skip: !!o.skip }; }), up: { action: 'pass' }, other: { action: 'pass' }, pass: null }; });
       var foc = focusRows(rows);
       // 只有要做選擇的時候才給建議：遊戲在問要不要吃碰胡（或剛有人打了我能叫的牌）
-      if (CLAIMQ && !foc.length && Date.now() - CLAIMQ.at < 15000) h += '<div class="banner wait"><span class="bs">遊戲在問要不要吃碰，這張我沒算到，請自己判斷</span></div>';
+      if (CLAIMQ && !foc.length && Date.now() - CLAIMQ.at < 15000) {
+        h += '<div class="banner wait"><span class="bs">遊戲在問要不要吃碰，這張我沒算到，請自己判斷</span></div>';
+        if (CLOG !== CLAIMQ.at + '|?') { CLOG = CLAIMQ.at + '|?'; addLog('遊戲問：' + SEATS[CLAIMQ.s] + '打 ' + (CLAIMQ.t != null ? MJ.tname(CLAIMQ.t) : '?') + ' → 小助手沒算到這張（讀到的手牌叫不了）。' + handDesc()); }
+      }
       foc.forEach(function (f) { h += bannerFor(f.r, f.seat); });
       if (CLAIMQ && Date.now() - CLAIMQ.at < 15000 && foc.length) voiceClaim(foc[0]); // 只在遊戲問的時候念
       if (!h) h = '<div class="muted">等別人打牌…（輪到你打牌、或可以吃碰胡的時候才會出建議）</div>';
@@ -1321,7 +1343,7 @@
     tileHTML: function (t, c) { return tileHTML(t, c); },
     loadImage: loadImageToFrame, recognizeAndApply: recognizeAndApply, liveStep: function () { return liveStep(); },
     vision: VISION, lastRec: function () { return lastRec; },
-    adv: function () { return ADV; }, banner: function (r, seat) { return bannerFor(r, seat); }, fold: function () { return FOLD; }, busy: function () { return busy; }, claimQ: function () { return CLAIMQ; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
+    adv: function () { return ADV; }, banner: function (r, seat) { return bannerFor(r, seat); }, fold: function () { return FOLD; }, busy: function () { return busy; }, claimQ: function () { return CLAIMQ; }, setClaimQ: function (q) { CLAIMQ = q; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
     state: function () { return S; }, log: function () { return LOG; }, setState: function (o) { S = o; renderState(); }, reset: function () { resetGame(); },
     simple: function () { simpleStatus(); }, frame: frame,
     testStream: function (st) { stream = st; video.srcObject = st; return video.play(); }, chooseRotation: function () { chooseRotation(); return rotDir; }
