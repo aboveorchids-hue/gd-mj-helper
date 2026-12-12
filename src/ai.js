@@ -1316,11 +1316,11 @@ var AI = (function () {
   function claimChoice(row, list) {
     var sc = list.filter(function (x) { return x.score != null; }).sort(function (a, b) { return b.score - a.score; });
     if (!sc.length || !row.pass) return { action: 'pass', best: sc[0] || null, close: false };
-    if (row.pmz) { // 跑馬仔：碰了變快就碰；大明槓有 1.5 底：不會變慢就槓，慢一步但胡的機會少的不到 1.5 底也槓
+    if (row.pmz) { // 跑馬仔：碰了變快就碰；大明槓放槓的人付 1.5 底：槓了（最多慢一步）少掉的胡牌機會 × 胡了平均拿幾底，比 1.5 底少就槓
       var kb = sc.filter(function (x) { return x.kind === 'kong'; })[0], pb = sc.filter(function (x) { return x.kind === 'pon'; })[0], pv0 = row.pass.vs;
-      if (kb && (kb.vs <= pv0 || (kb.vs === pv0 + 1 && ((row.pass.pWin || 0) - (kb.pWin || 0)) * (row.vwin || 1) < 1.5 * PMZ_RAKE))) return { action: 'kong', best: kb, close: false, why: 'pmzkong' };
+      if (kb && kb.vs <= pv0 + 1 && ((row.pass.pWin || 0) - (kb.pWin || 0)) * (row.vwin || 1) < 1.5 * PMZ_RAKE) return { action: 'kong', best: kb, close: false, why: 'pmzkong' };
       if (pb && pb.vs < pv0) return { action: 'pon', best: pb, close: false };
-      return { action: 'pass', best: sc[0], close: false };
+      return { action: 'pass', best: sc[0], close: false, why: kb ? 'pmzslow' : null };
     }
     var b = sc[0], pv = row.pass.vs, bc = row.big || bigCfg(null);
     if (row.defend) return { action: 'pass', best: b, close: false, why: 'safe' };
@@ -1370,7 +1370,7 @@ var AI = (function () {
           row.pmzRon = { ron: PMZ_RAKE, rob: 3 * PMZ_RAKE, W: W, skip: [null, pmzSkipEV(st, gp, danger, W, 2), pmzSkipEV(st, gp, danger, W, 1), pmzSkipEV(st, gp, danger, W, 0)] };
         }
       }
-      row.up = claimChoice(row, row.opts.filter(function (x) { return x.kind !== 'kong'; })); // 上家打的：只能吃、碰（這個遊戲不能槓上家的牌）
+      row.up = claimChoice(row, row.opts.filter(function (x) { return isPMZ(st) || x.kind !== 'kong'; })); // 上家打的：廣東只能吃、碰（這個遊戲不能槓上家的牌）；跑馬仔誰打的都能槓
       row.other = claimChoice(row, row.opts.filter(function (x) { return x.kind !== 'chi'; }));
       row.best = row.up.best; row.close = row.up.close;
       row.action = e.ron && e.ron.ok ? 'ron' : row.up.action;
