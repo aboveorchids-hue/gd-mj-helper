@@ -13,5 +13,7 @@
 - `src/shell.html`：頁面版型
 - `src/templates.json`：從錄影和截圖切出來的牌、數字、風字範本
 - `src/ref.json`：錄影畫面下方的灰階縮圖，用來自動找出牌桌在分享畫面裡的位置和大小
+- `src/newai.js`、`src/newai.json`：新 AI（自我對打訓練的網路，WebAssembly），只在「開錄影檔」時使用
+- `engine/`：新 AI 的原始碼（C 引擎、訓練、對打測試、權重 `best.bin`）
 - `build.py`：把 `src/` 組成 `index.html`（`python3 build.py`）
 - `src/test.js`：算番測試（`node src/test.js`）

@@ -298,7 +298,7 @@
     }
     renderSimpleAdvice();
     var ws = getPool(coreCount());
-    if (!ws.length) { $('#advice').innerHTML = '<p class="muted">計算中…</p>'; setTimeout(function () { showAdvice(AI.advise(st, { sims: st.sims }), 1, performance.now() - t0); }, 10); return; }
+    if (!ws.length) { $('#advice').innerHTML = '<p class="muted">計算中…</p>'; setTimeout(function () { showAdvice(NEWAI.discard(AI.advise(st, { sims: st.sims }), st, TL), 1, performance.now() - t0); }, 10); return; }
     // 依工作量平均分給每個執行緒
     var buckets = ws.map(function () { return { load: 0, tiles: [] }; });
     cands.forEach(function (c) { buckets.sort(function (a, b) { return a.load - b.load; }); buckets[0].tiles.push(c.tile); buckets[0].load += c.cost; });
@@ -312,7 +312,7 @@
         var r = e.data.r;
         if (r.error) { busy = false; showAdvice(r); return; }
         if (!merged) merged = r; else merged.rows = merged.rows.concat(r.rows);
-        if (++done === jobs.length) { busy = false; AI.finish(merged.rows, st); merged.kong = AI.kongAdvice(st, merged.rows); showAdvice(merged, jobs.length, performance.now() - t0); }
+        if (++done === jobs.length) { busy = false; AI.finish(merged.rows, st); merged.kong = AI.kongAdvice(st, merged.rows); NEWAI.discard(merged, st, TL); showAdvice(merged, jobs.length, performance.now() - t0); }
       };
       w.postMessage({ id: id, st: st, only: b.tiles });
     });
@@ -360,7 +360,7 @@
     var c = ADV.claim; if (!c) return;
     var old = c.rows;
     c.rows = AI.claimSummary(c.st, c.plan, res); c.pending = false; c.ms = performance.now() - c.t0;
-    if (old) stickClaims(old, c.rows);
+    if (NEWAI.active(c.st)) NEWAI.claims(c.rows, c.st, TL); else if (old) stickClaims(old, c.rows);
     renderClaimTable(); renderSimpleAdvice();
   }
   var ACT = { pon: '碰', kong: '槓', chi: '吃', ron: '胡', pass: '過' };
@@ -438,6 +438,7 @@
     if (top.why === 'back') return '回頭進攻：聽牌了，而且這張夠安全（放槍約 ' + pct(top.pDeal) + '）・' + sh;
     if (top.why === 'risky') return '這張比較危險就不打：最快的打法要打 ' + MJ.tname(top.fastTile) + '（放槍約 ' + pct(top.riskOf) + '），改打安全一點的（約 ' + pct(top.pDeal) + '）・' + sh;
     if (top.why === 'safe') return '防守：' + who + '，先打安全的・' + sh;
+    if (top.why === 'nn' && top.nq != null) return '新 AI：期望 ' + (top.nq >= 0 ? '+' : '') + top.nq.toFixed(1) + ' 分' + (top.gain >= 0.1 ? '，比第二名高 ' + top.gain.toFixed(1) : '，和第二名差不多') + '・' + sh;
     if (top.why === 'big' && top.plan) return bigText(top);
     var tg = top.vs === 0 ? '胡了約 ' + f + ' 番' : top.dir === '一向聽' || top.dir === '換聽湊番' ? (top.win != null ? '約 ' : '聽牌後約 ') + f + ' 番' : '目標 ' + top.dir + '（約 ' + f + ' 番）';
     return '最快過三番：' + sh + '・' + tg + (top.fanTie ? '・一樣快，選番數高的' : '') + (top.qNote ? '・進張不是最多，但聽牌後比較好胡或番比較大' : '');
@@ -547,6 +548,7 @@
     addLog('遊戲問：' + (seat == null || seat < 0 ? '別人' : SEATS[seat]) + '打 ' + MJ.tname(r.tile) + '（遊戲亮著：' + lit + '）→ 小助手：' + text + '。' + handDesc());
   }
   var BTN = { chi: '上', pon: '碰', kong: '槓' };
+  function nnPass(d) { return d.gain != null ? '新 AI：叫了反而少約 ' + Math.max(0, -d.gain).toFixed(1) + ' 分' : '新 AI：不叫比較好'; }
   function bannerFor(r, seat) { // seat：誰打的（不知道時給 null）
     var t = tileHTML(r.tile, 'big');
     var who = seat == null || seat < 0 ? '別人打' : SEATS[seat] + '打';
@@ -569,11 +571,11 @@
     var btnNote = d0 && d0.action !== 'pass' && d0.action !== d.action && BTN[d0.action] ? '小助手算' + ACT[d0.action] + '比較好，但讀到遊戲的「' + BTN[d0.action] + '」沒亮' : '';
     var dtext = d.action === 'pass' ? '過' : ACT[d.best.kind] + (d.best.discard != null ? '，然後打 ' + MJ.tname(d.best.discard) : '');
     var PWHY = { safe: '有人很可能聽了，先不叫', big: '留著做大', pmzslow: '槓了慢太多' };
-    claimLog(r, seat, dtext + (btnNote ? '（' + btnNote + '）' : d.action === 'pass' ? '（' + (PWHY[d.why] || '叫了也沒有更快') + '）' : ''));
-    if (d.action === 'pass') return '<div class="banner no">' + who + ' ' + t + '<span class="bw">過</span><span class="bs">' + (btnNote ? btnNote : d.why === 'safe' ? '有人很可能聽了，先不叫' : d.why === 'big' ? '叫了比較快，但不叫留著做' + (d.plan && !d.plan.fast ? d.plan.name : '大') + (d.plan ? '（約 ' + Math.round(d.plan.fan) + ' 番）' : '') + '，' + (d.gain ? '期望值高 ' + Math.round((d.gain - 1) * 100) + '%' : '期望值比較高') : d.why === 'pmzslow' ? '槓了慢太多，少掉的胡牌機會比槓拿的 1.5 底還多' : '叫了也沒有更快') + '</span></div>';
+    claimLog(r, seat, dtext + (btnNote ? '（' + btnNote + '）' : d.action === 'pass' ? '（' + (d.why === 'nn' ? nnPass(d) : PWHY[d.why] || '叫了也沒有更快') + '）' : ''));
+    if (d.action === 'pass') return '<div class="banner no">' + who + ' ' + t + '<span class="bw">過</span><span class="bs">' + (btnNote ? btnNote : d.why === 'nn' ? nnPass(d) : d.why === 'safe' ? '有人很可能聽了，先不叫' : d.why === 'big' ? '叫了比較快，但不叫留著做' + (d.plan && !d.plan.fast ? d.plan.name : '大') + (d.plan ? '（約 ' + Math.round(d.plan.fan) + ' 番）' : '') + '，' + (d.gain ? '期望值高 ' + Math.round((d.gain - 1) * 100) + '%' : '期望值比較高') : d.why === 'pmzslow' ? '槓了慢太多，少掉的胡牌機會比槓拿的 1.5 底還多' : '叫了也沒有更快') + '</span></div>';
     var b = d.best;
     return '<div class="banner go">' + who + ' ' + t + '<span class="bw">' + ACT[b.kind] + '！</span>' + (b.kind === 'chi' ? '<span class="bs">用 ' + b.use.map(function (x) { return tileHTML(x, 'mid'); }).join('') + '</span>' : '') +
-      (b.discard != null ? '<span class="bs">然後打</span>' + tileHTML(b.discard, 'big') : '') + (b.vs != null ? '<span class="bs">（' + (b.vs === 0 ? '叫了就聽牌' : '叫了 ' + b.vs + ' 向聽') + (d.why === 'big' ? '；沒有比較快，但番大很多，' + (d.gain ? '期望值高 ' + Math.round((d.gain - 1) * 100) + '%' : '期望值比較高') : d.why === 'pmzkong' ? '；放槓的人付 1.5 底' : '') + '）</span>' : '') + (btnNote ? '<span class="bs">（' + btnNote + '）</span>' : '') + '</div>';
+      (b.discard != null ? '<span class="bs">然後打</span>' + tileHTML(b.discard, 'big') : '') + (b.vs != null ? '<span class="bs">（' + (b.vs === 0 ? '叫了就聽牌' : '叫了 ' + b.vs + ' 向聽') + (d.why === 'nn' ? '；新 AI：比過多約 ' + d.gain.toFixed(1) + ' 分' : d.why === 'big' ? '；沒有比較快，但番大很多，' + (d.gain ? '期望值高 ' + Math.round((d.gain - 1) * 100) + '%' : '期望值比較高') : d.why === 'pmzkong' ? '；放槓的人付 1.5 底' : '') + '）</span>' : '') + (btnNote ? '<span class="bs">（' + btnNote + '）</span>' : '') + '</div>';
   }
   function focusRows(rows) { // 遊戲正在問的那張；不然就是剛剛別人打的那張
     var res = [];
@@ -656,6 +658,7 @@
   // 暗槓、加槓：建議槓／不槓的理由
   var KNAME = { akong: '暗槓', addkong: '加槓' };
   function kongWhy(kg) {
+    if (kg.why === 'nn') return '新 AI：槓比不槓多約 ' + kg.diff.toFixed(1) + ' 分，再補摸一張';
     if (kg.pmz) return kg.kind === 'akong' ? '三家各付 1 底（共 3 底），再補摸一張' : '三家各付 0.5 底（共 1.5 底），再補摸一張；被搶槓的機會約 ' + pct(kg.pDeal);
     var closed = !S.melds[0].some(function (x) { return x.type !== 'akong'; });
     var fan = kg.kind === 'akong' ? '多 3 番（暗槓）' + (closed ? '，還是門清' : '') : '多 1 番（明槓）';
@@ -665,6 +668,7 @@
   function kongNo(kg) {
     var nm = KNAME[kg.kind] + ' ' + MJ.tname(kg.tile);
     if (kg.pmz) return kg.why === 'chankan' ? '可以' + nm + '，但可能被搶槓（約 ' + pct(kg.pDeal) + '），被搶要一個人付 3 底：先不加槓' : '可以' + nm + '，但槓了會變慢，拿的底注補不回來：不槓';
+    if (kg.why === 'nn') return '可以' + nm + '，但新 AI 算不槓比較好（差約 ' + (-kg.diff).toFixed(1) + ' 分）';
     if (kg.why === 'fold') return '可以' + nm + '，但已經棄胡：不槓，留著當安全牌';
     if (kg.why === 'chankan') return '可以' + nm + '，但這張可能被搶槓胡（放槍率約 ' + pct(kg.pDeal) + '）：先不加槓';
     if (kg.why === 'big') return '可以' + nm + '，但不槓留著做大比較好' + (kg.gain ? '（期望值高 ' + Math.round((kg.gain - 1) * 100) + '%）' : '');
@@ -1299,8 +1303,25 @@
       renderState(); scheduleAnalyze(true); simpleStatus();
     });
   });
+  // 開錄影檔：直接在頁面播放錄影、邊播邊讀牌；新 AI 只在這裡用
+  var FILEURL = null, lastVT = 0;
+  function closeFile() { if (!FILEURL) return; URL.revokeObjectURL(FILEURL); FILEURL = null; NEWAI.set(false); video.pause(); video.removeAttribute('src'); video.load(); video.controls = false; document.body.classList.remove('filemode'); LOCK = { key: '', tile: null, top: null, soft: false }; ADV.claimKey = ''; ADV.claim = null; }
+  $('#sOpen').onclick = function () { $('#vidIn').click(); };
+  $('#vidIn').onchange = async function () {
+    var f = this.files[0]; this.value = ''; if (!f) return;
+    if (stream) stopShare(); closeFile();
+    $('#autoAnalyze').checked = true; if (VOICE.on) setVoice(true);
+    resetGame(); renderState(); VISION.setGeo({ ok: false });
+    FILEURL = URL.createObjectURL(f); video.srcObject = null; video.src = FILEURL; video.controls = true; document.body.classList.add('filemode'); $('#sAdvice').parentNode.insertBefore(video, $('#sAdvice'));
+    $('#sStatus').textContent = '開啟錄影中…'; NEWAI.set(true);
+    try { await Promise.all([NEWAI.boot(), video.play()]); } catch (e) { alert('這個影片打不開（' + e.message + '）'); closeFile(); return; }
+    stream = { getTracks: function () { return []; }, file: true }; lastVT = video.currentTime; $('#sStart').textContent = '停止'; $('#shareState').textContent = '播放錄影中';
+    setTimeout(function () { if (!stream) return; chooseRotation(); geoNote(); $('#live').checked = true; $('#live').onchange(); }, 900);
+  };
+  video.addEventListener('seeked', function () { if (FILEURL && Math.abs(video.currentTime - lastVT) > 4) { resetGame(); renderState(); renderSimpleAdvice(); } lastVT = video.currentTime; }); // 跳到別的地方：牌局重新讀
+  video.addEventListener('timeupdate', function () { if (!video.seeking) lastVT = video.currentTime; });
   $('#sStart').onclick = async function () {
-    if (stream) { stopShare(); $('#sStart').textContent = '開始'; simpleStatus(); return; }
+    if (stream) { stopShare(); closeFile(); $('#sStart').textContent = '開始'; simpleStatus(); return; }
     $('#autoAnalyze').checked = true;
     if (VOICE.on) setVoice(true); // 趁按按鈕的時候讓 iPad 允許出聲
     resetGame(); renderState(); // 清掉示範牌局

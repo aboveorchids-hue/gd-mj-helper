@@ -1,0 +1,1 @@
+clang --target=wasm32 -O3 -msimd128 -mbulk-memory -ffast-math -fno-builtin-memcpy -fno-builtin-memset -nostdlib -Wl,--no-entry -Wl,--allow-undefined -Wl,-z,stack-size=1048576 -o mj.wasm wasm.c 2>&1 | grep -E "error" ; ls -la mj.wasm
