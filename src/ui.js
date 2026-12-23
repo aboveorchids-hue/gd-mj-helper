@@ -270,7 +270,12 @@
     tiles.forEach(function (x) { AI.claimBan(nm, x).forEach(function (b) { if (all.indexOf(b) < 0) all.push(b); }); });
     return all;
   }
+  var NNWAIT = false;
   function analyze() {
+    if (!NEWAI.settled()) { // 新 AI 還在載入（開網頁後不到一秒）：等它好了再算，不要先用原本的 AI
+      if (!NNWAIT) { NNWAIT = true; NEWAI.boot().then(function () { NNWAIT = false; analyze(); }); }
+      return;
+    }
     var all = S.hand.length + (S.drawn != null ? 1 : 0) + 3 * S.melds[0].length;
     if (all === 13 && S.drawn == null) { if (CB.n === S.melds[0].length) CB.ban = []; analyzeClaims(); return; } // 吃碰完已經打掉一張了：限制解除
     if (all !== 14) {
@@ -291,7 +296,8 @@
     var cc = ADV.claim;
     if (cc && cc.rows && st.melds[0].length === cc.st.melds[0].length + 1) {
       var nm = st.melds[0][st.melds[0].length - 1];
-      cc.rows.forEach(function (r) { r.opts.forEach(function (o) { if (o.discard != null && o.meld && o.meld.tile === nm.tile && (o.meld.type === nm.type || (o.meld.type !== 'chi' && nm.type !== 'chi'))) ADV.pre = { t: o.discard }; }); });
+      var cl = LASTQ && Date.now() - LASTQ.at < 30000 ? LASTQ : LASTD && Date.now() - LASTD.at < 20000 ? LASTD : null; // 被叫的是哪張、誰打的
+      cc.rows.forEach(function (r) { (!r.nn ? r.opts : cl && cl.t === r.tile ? (cl.s === 3 ? r.nn.up : r.nn.other).list.map(function (x) { return x.o; }) : []).forEach(function (o) { if (o.discard != null && o.meld && o.meld.tile === nm.tile && (o.meld.type === nm.type || (o.meld.type !== 'chi' && nm.type !== 'chi'))) ADV.pre = { t: o.discard }; }); });
       // 吃碰時說的「然後打○○」：吃碰完照樣建議那張（還在手上、遊戲也讓打的話），不要前後說得不一樣
       if (ADV.pre && (st.ban || []).indexOf(ADV.pre.t) >= 0) ADV.pre = null;
       if (ADV.pre && handKeyOf(st) !== LOCK.key) LOCK = { key: handKeyOf(st), tile: ADV.pre.t, top: null, soft: false, claim: true };
@@ -393,7 +399,7 @@
       h += '<tr><td>' + tileHTML(r.tile, 'smt') + '</td><td>' + (ron || cell(r.up)) + '</td><td>' + (ron || cell(r.other)) + '</td><td>' + (r.pass ? r.pass.vs + ' 向聽・進張 ' + Math.round(r.pass.uke) : '—') + '</td><td>' +
         (r.up.best && r.up.best.vs != null ? ACT[r.up.best.kind] + '：' + r.up.best.vs + ' 向聽・進張 ' + Math.round(r.up.best.uke) : '—') + '</td></tr>';
     });
-    $('#advice').innerHTML = h + '</table><p class="muted">' + (pmzOn() ? '跑馬仔：沒有番數，湊成 4 組＋1 對就能胡。碰了有效向聽變少才碰；大明槓誰打的都能槓（上家打的也可以），放槓的人付 1.5 底，槓了最多慢一步、少掉的胡牌機會補得回來就槓。別人放槍時，等自摸的期望值明顯比較高才不胡。'
+    $('#advice').innerHTML = h + '</table><p class="muted">' + (NEWAI.active(c.st) ? '新 AI：叫了之後（再打最好的一張）的期望分數，比不叫高才叫。向聽、進張是「離能胡三番以上的聽牌」算的，只給你參考。' : pmzOn() ? '跑馬仔：沒有番數，湊成 4 組＋1 對就能胡。碰了有效向聽變少才碰；大明槓誰打的都能槓（上家打的也可以），放槓的人付 1.5 底，槓了最多慢一步、少掉的胡牌機會補得回來就槓。別人放槍時，等自摸的期望值明顯比較高才不胡。'
       : '最快過三番：叫了之後（再打最好的一張）有效向聽變少才叫；槓不會變慢就槓。向聽、進張都是「離能胡三番以上的聽牌」算的。') + '</p>';
   }
 
@@ -482,7 +488,8 @@
       h += '<span>' + SEATS[s] + '：聽牌機率 ' + pct(o.tenpai) + (r.rule === 'pmz' ? '' : '・估 ' + o.fan + ' 番') + (o.pattern ? '・多半是' + o.pattern : o.tendency.focus != null ? '・疑似做' + ['萬', '筒', '索'][o.tendency.focus] + '子' : '') + '</span>';
     }
     if (r.rule === 'pmz') h += '</div><p class="muted">打法（跑馬仔）：最快胡牌。先比有效向聽，再比期望值＝胡率×胡了平均拿幾底（自摸 3 底＋馬、胡別人 1 底，扣 15%）−這張放槍要賠的 1 底，所以一樣快的會挑比較安全的。不棄胡。碰了變快才碰。槓有底注拿：大明槓（誰打的都能槓，上家打的也可以；放槓的人付 1.5 底）槓了最多慢一步、少掉的胡牌機會補得回來就槓；暗槓、加槓不會變慢就槓。別人放槍時，等自摸的期望值明顯比較高（聽的張數多、還很早）就建議不胡。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多。</p>'; else
-    h += '</div><p class="muted">打法：最快過三番，大很多時做大。每張牌打掉後，算「離一副能胡三番以上的聽牌還差幾步」（有效向聽）和「摸到哪些牌會變快」（有效進張）。一向聽、聽牌時每種摸牌、打牌、胡牌都實際算番，不到三番的不算；更遠的時候看三番以上、跟吃碰合得來的牌型（門清、斷么、平和、風刻、碰碰和、混一色…）哪個最快。先比有效向聽，再比有效進張，一樣快才選番數高的。期望值＝胡率×胡牌收分−這張的放槍損失（分）；有一張比最快的慢最多 ' + BIGCFG.steps + ' 步、期望值卻高 ' + BIGCFG.gain + '% 以上，就改打那張做大（主畫面「做大門檻」可以調）。只有很危險時（有人聽牌機率 60% 以上、你還差兩步以上）才改打最安全的。吃碰也一樣：叫了變快才叫，但不叫（留著做大）的期望值高 ' + BIGCFG.gain + '% 以上就不叫。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多快。</p>';
+    if (freshWhy === 'nn') h += '</div><p class="muted">打法：新 AI。期望值（分）＝胡牌、自摸、放槍、被別人自摸、流局的機會，各自乘上輸贏多少再加起來，最高的排最前面；胡牌機率、放槍率也是它估的。有效向聽、有效進張（離能胡三番以上的聽牌差幾步、摸到哪些牌會變快）和對手那一行只給你參考，不影響它選哪張。' + (cores ? '（' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '</p>';
+    else h += '</div><p class="muted">打法：最快過三番，大很多時做大。每張牌打掉後，算「離一副能胡三番以上的聽牌還差幾步」（有效向聽）和「摸到哪些牌會變快」（有效進張）。一向聽、聽牌時每種摸牌、打牌、胡牌都實際算番，不到三番的不算；更遠的時候看三番以上、跟吃碰合得來的牌型（門清、斷么、平和、風刻、碰碰和、混一色…）哪個最快。先比有效向聽，再比有效進張，一樣快才選番數高的。期望值＝胡率×胡牌收分−這張的放槍損失（分）；有一張比最快的慢最多 ' + BIGCFG.steps + ' 步、期望值卻高 ' + BIGCFG.gain + '% 以上，就改打那張做大（主畫面「做大門檻」可以調）。只有很危險時（有人聽牌機率 60% 以上、你還差兩步以上）才改打最安全的。吃碰也一樣：叫了變快才叫，但不叫（留著做大）的期望值高 ' + BIGCFG.gain + '% 以上就不叫。' + (cores ? '（' + cores + ' 核心，' + (ms / 1000).toFixed(1) + ' 秒）' : '') + '標 ≈ 的跟建議那張差不多快。</p>';
     $('#advice').innerHTML = h;
     if (r.rows && r.rows[0] && ADV.st && handKeyOf(ADV.st) === handKeyOf(S)) {
       if (freshWhy === 'fold' && !FOLD) { FOLD = true; FOLDCTX = { wall: S.wallLeft }; addLog('棄胡：之後打安全牌到這局結束'); }
@@ -505,6 +512,7 @@
     if (!ok.chi && !ok.pon && !ok.kong) return d; // 按鈕都沒讀到：不知道，照算的
     if (pmzOn() && ok.chi) return d; // 跑馬仔沒有「上」：讀到「上」亮著，一定是按鈕讀錯（位置或顏色跟廣東桌不一樣），照算的
     if (ok[d.action]) return d;
+    if (r.nn) return NEWAI.choose(d === r.up ? r.nn.up : r.nn.other, ok); // 新 AI：亮著的按鈕裡分數最高的
     return AI.claimChoice(r, r.opts.filter(function (x) { return ok[x.kind]; })); // 只在亮著的按鈕裡，照同一套規則再選一次
   }
   // 能不能胡：遊戲有跳出按鈕時聽遊戲的（遊戲算番一定對）；沒有時才用小助手自己算的
@@ -1303,25 +1311,8 @@
       renderState(); scheduleAnalyze(true); simpleStatus();
     });
   });
-  // 開錄影檔：直接在頁面播放錄影、邊播邊讀牌；新 AI 只在這裡用
-  var FILEURL = null, lastVT = 0;
-  function closeFile() { if (!FILEURL) return; URL.revokeObjectURL(FILEURL); FILEURL = null; NEWAI.set(false); video.pause(); video.removeAttribute('src'); video.load(); video.controls = false; document.body.classList.remove('filemode'); LOCK = { key: '', tile: null, top: null, soft: false }; ADV.claimKey = ''; ADV.claim = null; }
-  $('#sOpen').onclick = function () { $('#vidIn').click(); };
-  $('#vidIn').onchange = async function () {
-    var f = this.files[0]; this.value = ''; if (!f) return;
-    if (stream) stopShare(); closeFile();
-    $('#autoAnalyze').checked = true; if (VOICE.on) setVoice(true);
-    resetGame(); renderState(); VISION.setGeo({ ok: false });
-    FILEURL = URL.createObjectURL(f); video.srcObject = null; video.src = FILEURL; video.controls = true; document.body.classList.add('filemode'); $('#sAdvice').parentNode.insertBefore(video, $('#sAdvice'));
-    $('#sStatus').textContent = '開啟錄影中…'; NEWAI.set(true);
-    try { await Promise.all([NEWAI.boot(), video.play()]); } catch (e) { alert('這個影片打不開（' + e.message + '）'); closeFile(); return; }
-    stream = { getTracks: function () { return []; }, file: true }; lastVT = video.currentTime; $('#sStart').textContent = '停止'; $('#shareState').textContent = '播放錄影中';
-    setTimeout(function () { if (!stream) return; chooseRotation(); geoNote(); $('#live').checked = true; $('#live').onchange(); }, 900);
-  };
-  video.addEventListener('seeked', function () { if (FILEURL && Math.abs(video.currentTime - lastVT) > 4) { resetGame(); renderState(); renderSimpleAdvice(); } lastVT = video.currentTime; }); // 跳到別的地方：牌局重新讀
-  video.addEventListener('timeupdate', function () { if (!video.seeking) lastVT = video.currentTime; });
   $('#sStart').onclick = async function () {
-    if (stream) { stopShare(); closeFile(); $('#sStart').textContent = '開始'; simpleStatus(); return; }
+    if (stream) { stopShare(); $('#sStart').textContent = '開始'; simpleStatus(); return; }
     $('#autoAnalyze').checked = true;
     if (VOICE.on) setVoice(true); // 趁按按鈕的時候讓 iPad 允許出聲
     resetGame(); renderState(); // 清掉示範牌局
@@ -1364,7 +1355,7 @@
     tileHTML: function (t, c) { return tileHTML(t, c); },
     loadImage: loadImageToFrame, recognizeAndApply: recognizeAndApply, liveStep: function () { return liveStep(); },
     vision: VISION, lastRec: function () { return lastRec; },
-    adv: function () { return ADV; }, banner: function (r, seat) { return bannerFor(r, seat); }, fold: function () { return FOLD; }, busy: function () { return busy; }, claimQ: function () { return CLAIMQ; }, setClaimQ: function (q) { CLAIMQ = q; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
+    adv: function () { return ADV; }, banner: function (r, seat) { return bannerFor(r, seat); }, fold: function () { return FOLD; }, busy: function () { return busy; }, claimQ: function () { return CLAIMQ; }, setClaimQ: function (q) { CLAIMQ = q; }, setLastQ: function (q) { LASTQ = q; }, lastD: function () { return LASTD; }, analyze: function () { analyze(); },
     state: function () { return S; }, log: function () { return LOG; }, setState: function (o) { S = o; renderState(); }, reset: function () { resetGame(); },
     simple: function () { simpleStatus(); }, frame: frame,
     testStream: function (st) { stream = st; video.srcObject = st; return video.play(); }, chooseRotation: function () { chooseRotation(); return rotDir; }
@@ -1409,5 +1400,6 @@
     $('#demoNote').style.display = '';
   }
   renderState(); renderLog();
+  NEWAI.boot().then(function () { if (NEWAI.error()) addLog('新 AI 載入失敗（' + NEWAI.error().message + '），先用原本的 AI'); });
   $('#gdmNote').textContent = (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) ? '這個瀏覽器支援螢幕分享。' : '這個瀏覽器偵測不到螢幕分享功能，請用「上傳截圖」。';
 })();

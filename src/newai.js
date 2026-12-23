@@ -1,16 +1,19 @@
-// ===== 新 AI（自我對打訓練的網路，WebAssembly）＝只在「開錄影檔」時使用，分享螢幕維持原本的 AI =====
+// ===== 新 AI（自我對打訓練的網路，WebAssembly）：廣東麻雀都用它；跑馬仔沒練過、或載入失敗時，用原本的 AI =====
 var NEWAI = (function () {
-  var PACK = /*NEWAIPACK*/null, X = null, IO, FO, on = false, booting = null;
+  var PACK = /*NEWAIPACK*/null, X = null, IO, FO, on = true, booting = null, err = null;
   var TY = { chi: 1, pon: 2, mkong: 3, akong: 4 }, KIND = { 6: 'pon', 7: 'kong', 8: 'chi' };
   function bytes(b) { var s = atob(b), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+  // 載入（開網頁時就先載）。一定會 resolve：失敗時 error() 有原因，active() 是 false → 用原本的 AI
   function boot() {
-    if (booting || !PACK) return booting;
-    booting = WebAssembly.instantiate(bytes(PACK.wasm), { env: { js_exp: Math.exp } }).then(function (m) {
+    if (!booting) booting = Promise.resolve().then(function () {
+      if (!PACK) throw new Error('沒有資料');
+      return WebAssembly.instantiate(bytes(PACK.wasm), { env: { js_exp: Math.exp } });
+    }).then(function (m) {
       var e = m.instance.exports; e.init();
       var q = new Int16Array(bytes(PACK.w).buffer), w = new Float32Array(e.memory.buffer, e.net(), e.npar()), k = 0;
       PACK.blocks.forEach(function (b) { for (var i = 0; i < b[0]; i++, k++) w[k] = q[k] * b[1]; });
       IO = new Int32Array(e.memory.buffer, e.io(), 4096); FO = new Float32Array(e.memory.buffer, e.fo(), 2048); X = e;
-    });
+    }).catch(function (e) { err = e || new Error('不明原因'); });
     return booting;
   }
   // 牌局 → 引擎。tl：這局打牌的先後順序 [座位, 牌]；t/from：別人打的那張（問吃碰時）
@@ -35,31 +38,38 @@ var NEWAI = (function () {
     if (!active(st) || !r.rows || !r.rows.length) return r;
     load(st, tl); var n = X.anSelf(), m = {}, i;
     for (i = 0; i < n; i++) { var o = i * 16; m[FO[o]] = { q: FO[o + 1], pd: FO[o + 3], win: FO[o + 4] + FO[o + 5] }; }
-    r.rows.forEach(function (x) { var y = m[x.tile]; x.nq = y ? y.q : -99; if (y) { x.pWin = y.win; x.pDeal = y.pd; x.ev = y.q; } });
+    r.rows.forEach(function (x) { var y = m[x.tile]; x.nq = y ? y.q : -99; x.evNet = y ? y.q : null; if (y) { x.pWin = y.win; x.pDeal = y.pd; x.ev = y.q; } });
     r.rows.sort(function (a, b) { return b.nq - a.nq; });
     var top = r.rows[0]; top.why = 'nn'; top.gain = r.rows[1] && r.rows[1].nq > -90 ? top.nq - r.rows[1].nq : null;
     r.rows.forEach(function (x) { x.close = x !== top && top.nq - x.nq < 0.15; });
-    var nk = IO[2000], bk = null; for (i = 0; i < nk; i++) { var z = 400 + i * 16; if (!bk || FO[z + 2] > bk.q) bk = { a: FO[z], t: FO[z + 1], q: FO[z + 2] }; }
+    r.kong = null; var nk = IO[2000], bk = null; for (i = 0; i < nk; i++) { var z = 400 + i * 16; if (!bk || FO[z + 2] > bk.q) bk = { a: FO[z], t: FO[z + 1], q: FO[z + 2] }; }
     if (bk) { var kd = bk.a === 2 ? 'akong' : 'addkong', d = bk.q - top.nq; r.kong = { action: d > 0 ? kd : 'none', kind: kd, tile: bk.t, why: 'nn', diff: d, vs: top.vs, pDeal: 0 }; }
     return r;
   }
-  // 別人打牌：要不要叫
+  // 別人打牌：要不要叫。r.nn.up（上家打的）、r.nn.other（別家打的）＝{ q0：不叫的分數, list：每種叫法的分數（高的在前），o.discard＝叫了之後打哪張 }
+  function choose(side, ok) { // ok：遊戲亮著的按鈕（沒給＝都可以叫）
+    var b = side.list.filter(function (x) { return !ok || ok[x.o.kind]; })[0], d = b ? b.q - side.q0 : null;
+    return { action: b && d > 0 ? b.o.kind : 'pass', best: b ? b.o : null, close: false, why: 'nn', gain: d };
+  }
   function claims(rows, st, tl) {
     if (!active(st) || !(st.wallLeft > 0)) return rows;
     rows.forEach(function (r) {
       if (!r.opts.length) return;
       var one = function (from) {
-        load(st, tl, r.tile, from); var n = X.anClaim(), q0 = FO[2], b = null;
-        for (var i = 1; i < n; i++) { var a = FO[i * 4], t = FO[i * 4 + 1], q = FO[i * 4 + 2]; if (!b || q > b.q) b = { a: a, t: t, q: q, d: FO[i * 4 + 3] }; }
-        if (!b) return { action: 'pass', best: null, close: false, why: 'nn', gain: null };
-        var x = r.opts.filter(function (o) { return o.kind === KIND[b.a] && (b.a !== 8 || o.meld.tile === b.t); })[0]; if (!x) return { action: 'pass', best: null, close: false, why: 'nn', gain: null };
-        x = Object.assign({}, x, { discard: b.d >= 0 ? b.d : undefined, score: x.score == null ? 0 : x.score });
-        return { action: b.q > q0 ? x.kind : 'pass', best: x, close: false, why: 'nn', gain: b.q - q0 };
+        load(st, tl, r.tile, from); var n = X.anClaim(), side = { q0: FO[2], list: [] };
+        for (var i = 1; i < n; i++) {
+          var k = KIND[FO[i * 4]], t = FO[i * 4 + 1], q = FO[i * 4 + 2], d = FO[i * 4 + 3];
+          var o = r.opts.filter(function (x) { return x.kind === k && (k !== 'chi' || x.meld.tile === t); })[0];
+          if (o) side.list.push({ q: q, o: Object.assign({}, o, { discard: d >= 0 ? d : undefined, score: o.score == null ? 0 : o.score }) });
+        }
+        side.list.sort(function (a, b) { return b.q - a.q; });
+        return side;
       };
-      r.up = one(3); r.other = one(2); if (!r.pass) r.pass = { vs: 0, uke: 0 };
+      r.nn = { up: one(3), other: one(2) }; r.up = choose(r.nn.up); r.other = choose(r.nn.other);
+      if (!r.pass) r.pass = { vs: 0, uke: 0 };
       r.best = r.up.best; r.close = false; r.action = r.ron && r.ron.ok ? 'ron' : r.up.action;
     });
     return rows;
   }
-  return { boot: boot, set: function (v) { on = v; }, ready: function () { return !!X; }, active: active, discard: discard, claims: claims };
+  return { boot: boot, set: function (v) { on = v; }, settled: function () { return !!(X || err); }, error: function () { return err; }, active: active, discard: discard, claims: claims, choose: choose };
 })();
