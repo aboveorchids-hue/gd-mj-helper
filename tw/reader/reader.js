@@ -12,10 +12,10 @@ class Reader {
     this.dig = (pk.dig || []).map(b => { const t = Float32Array.from(TW.b64(b)), m = t.reduce((a, v) => a + v, 0) / t.length; let q = 0; for (let i = 0; i < t.length; i++) { t[i] -= m; q += t[i] * t[i]; } return t.map(v => v / Math.sqrt(q)); });
     return this.fresh(); }
   fresh() { this.fits = []; this.nr = 0; this.lut = this.cal = null; this.x.reset(); return this; } // 換一個畫面來源時重來
-  // 整個畫面（RGBA）→ 找遊戲視窗。回傳 {score,s,x,y}（s：視窗 1 格＝畫面幾個像素）
-  find(d, w, h) { const x = this.x, k = Math.min(1, 300 / Math.max(w, h)), fw = Math.round(w * k), fh = Math.round(h * k), F = new Uint8Array(this.mem(), x.fr(), fw * fh * 3), sx = w / fw, sy = h / fh; let o = 0;
+  // 整個畫面（RGBA）→ 找遊戲視窗。回傳 {score,s,x,y}（s：視窗 1 格＝畫面幾個像素）。s0：已經知道多大，只找這個大小
+  find(d, w, h, s0) { const x = this.x, k = Math.min(1, 300 / Math.max(w, h)), fw = Math.round(w * k), fh = Math.round(h * k), F = new Uint8Array(this.mem(), x.fr(), fw * fh * 3), sx = w / fw, sy = h / fh; let o = 0;
     for (let j = 0; j < fh; j++) { const y0 = Math.floor(j * sy), y1 = Math.max(y0 + 1, Math.floor((j + 1) * sy)); for (let i = 0; i < fw; i++) { const x0 = Math.floor(i * sx), x1 = Math.max(x0 + 1, Math.floor((i + 1) * sx)); let r = 0, g = 0, b = 0, n = 0; for (let y = y0; y < y1; y++) for (let z = x0, p = (y * w + x0) * 4; z < x1; z++, p += 4) { r += d[p]; g += d[p + 1]; b += d[p + 2]; n++; } F[o++] = r / n; F[o++] = g / n; F[o++] = b / n; } }
-    const m = Math.min(fw / 960, fh / 720), sc = x.find(fw, fh, m * .28, m * 1.003), O = new Float32Array(this.mem(), x.fo(), 3); return { score: sc, s: O[0] * sx, x: O[1] * sx, y: O[2] * sy }; }
+    const m = Math.min(fw / 960, fh / 720), sc = s0 ? x.find(fw, fh, s0 / sx * .985, s0 / sx * 1.015) : x.find(fw, fh, m * .28, m * 1.003), O = new Float32Array(this.mem(), x.fo(), 3); return { score: sc, s: O[0] * sx, x: O[1] * sx, y: O[2] * sy }; }
   slot(name) { const i = this.id[name], c = this.x.slot(i); return [c, new Float32Array(this.mem(), this.x.probs() + i * 176, 44)[c]]; }
   mean(x0, y0, x1, y1) { this.x.mean(x0, y0, x1, y1); return new Float32Array(this.mem(), this.x.fo(), 3); }
   ncc(k, i, cx, cy, r, ch) { const t = this.tp[k]; return this.x.ncc(Math.round(cx - t.w / 2), Math.round(cy - t.h / 2), t.w, t.h, t.off[i], r, ch === undefined ? -1 : ch); }
@@ -32,6 +32,8 @@ class Reader {
     S.ting = [0, 0, 0, 0]; [[480, 470], [792.5, 295], [480.5, 135.5], [168.5, 295]].forEach((p, j) => { S.ting[j] = this.ncc('ting', 0, p[0], p[1], j ? 2 : 0); }); for (let y = 440; y <= 500; y += 6) S.ting[0] = Math.max(S.ting[0], this.ncc('ting', 0, 480, y, 2));
     // 按鈕：顏色鮮豔＝可以按（吃、碰綠色，聽藍色，胡紅橘色），灰色＝不能按
     S.btn = {}; let nb = 0, ng = 0; for (const [k, cx, cy] of [['chi', 241, 560], ['pon', 361, 560], ['kong', 480, 560], ['ting', 599, 560], ['hu', 797, 560]]) { const m = this.mean(cx - 44, cy - 8, cx - 32, cy + 9), hi = Math.max(m[0], m[1], m[2]), lo = Math.min(m[0], m[1], m[2]), lit = hi > 150 && hi - lo > 105; S.btn[k] = lit; if (lit) nb++; else if (hi - lo < 42 && m[0] > 40) ng++; } S.bar = nb + ng >= 4; if (!S.bar) for (const k in S.btn) S.btn[k] = false; S.nbtn = S.bar ? nb : 0;
+    // 正在打的牌桌才有的記號：左上角「代打」鈕（認字）、輪到誰誰就有的倒數圈。bare：鈕的位置是空的，看得到遊戲那條深紅底色（不是被別的深色視窗蓋住）
+    { const [a, b, c] = this.tone(50, 9, 110, 36); S.auto = a > .45 && this.word() > .6; S.bare = b > .9 && c > 10; S.ring = [[125.5, 486], [910.5, 243], [736, 60], [48, 233]].map((p, j) => { const a = this.ring(p[0], p[1]); return j && a > .98 ? 0 : a; }); }
     // 牌河
     S.riv = [[], [], [], []]; const cap = [40, 30, 30, 30]; for (let p = 0; p < 4; p++) { const r = S.riv[p]; let miss = 0; for (let k = 0; k < cap[p]; k++) { const n = 'R' + p + '_' + k; if (!(n in this.id)) break; const [c, pr] = this.slot(n); if (c < 34) { r.push({ t: c, p: pr }); miss = 0; } else { r.push({ t: -1, p: pr, c }); if (++miss >= 2) break; } } while (r.length && r[r.length - 1].t < 0) r.pop(); }
     // 放大的牌（剛打出、或正在問我要不要叫）
@@ -68,6 +70,14 @@ class Reader {
   // 莊旁邊的「×N」：黃色度圖和 1–9 的字形比（錄影裡只出現過 ×1，其他數字用幾種粗體字型的平均當範本）；看不清楚就當 1
   digitAt(cx, cy) { const X = Math.round(cx) + 8, Y = Math.round(cy) - 12, D = new Uint8Array(this.mem(), this.x.im(), 960 * 720 * 4), g = new Float32Array(26 * 36); for (let y = 0; y < 26; y++) for (let z = 0; z < 36; z++) { const o = ((Y + y) * 960 + X + z) * 4; g[y * 36 + z] = Math.max(0, Math.min(D[o], D[o + 1]) - D[o + 2]); }
     let best = .6, b = 1; this.dig.forEach((t, k) => { for (let y = 1; y <= 5; y++) for (let z = 8; z <= 14; z++) { let m = 0, q = 0, c = 0; for (let j = 0, i = 0; j < 18; j++) for (let e = 0; e < 12; e++, i++) { const v = g[(y + j) * 36 + z + e]; m += v; q += v * v; c += v * t[i]; } const r = c / Math.sqrt(q - m * m / 216 + 1); if (r > best) { best = r; b = k + 1; } } }); return b; }
+  // 一塊區域裡「亮而且沒有顏色」和「很暗」各佔多少；暗的地方有多紅（紅減綠）
+  tone(x0, y0, x1, y1) { const D = new Uint8Array(this.mem(), this.x.im(), 960 * 720 * 4); let a = 0, b = 0, c = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const o = (y * 960 + x) * 4, l = D[o] + D[o + 1] + D[o + 2]; if (l > 495 && Math.max(D[o], D[o + 1], D[o + 2]) - Math.min(D[o], D[o + 1], D[o + 2]) < 45) a++; else if (l < 285) { b++; c += D[o] - D[o + 1]; } } const n = (x1 - x0) * (y1 - y0); return [a / n, b / n, c / b || 0]; }
+  // 「代打」兩個字有多像（相關係數；樣板 21×11 格，每格 0–15）
+  word() { const D = new Uint8Array(this.mem(), this.x.im(), 960 * 720 * 4), a = [], b = [...'eeeeeededeeeeceeeeeeeeee7cd6e9ceeb8ebaaaaceea4dd2c97ed85c555139ed27ec2aa8e7215dda3ded507661247de95deea2dec448aa49deed727eea2deee58fe77efd7228eea2deee58feb4dccb74eeea2deee58fed397ae95eeea2deee58fee822cc58ed845eeeebbeeeecaecaceeaacee'].map(x => parseInt(x, 16)); for (let y = 11; y < 33; y += 2) for (let x = 58; x < 100; x += 2) { let v = 0; for (const o of [0, 4, 3840, 3844]) { const i = (y * 960 + x) * 4 + o; v += D[i] + D[i + 1] + D[i + 2]; } a.push(v); }
+    const m = v => v.reduce((p, q) => p + q, 0) / v.length, A = m(a), B = m(b); let p = 0, q = 0, r = 0; a.forEach((v, i) => { const x = v - A, y = b[i] - B; p += x * y; q += x * x; r += y * y; }); return q ? p / Math.sqrt(q * r) : 0; }
+  // 倒數圈還剩幾成（0＝沒有）：從 12 點鐘往逆時針是連續的綠弧，另一邊是空的
+  ring(cx, cy) { const D = new Uint8Array(this.mem(), this.x.im(), 960 * 720 * 4), K = 96, z = new Uint8Array(K); let tot = 0; for (let i = 0; i < K; i++) { const a = i * Math.PI / 48; let g = 0; for (const r of [40, 42.5, 45]) { const X = Math.max(0, Math.min(959, Math.round(cx + r * Math.sin(a)))), Y = Math.max(0, Math.min(719, Math.round(cy - r * Math.cos(a)))), o = (Y * 960 + X) * 4; if (D[o + 1] > 185 && D[o + 2] < 110 && D[o + 1] - D[o] > 25 && D[o + 1] - D[o + 2] > 110) g++; } tot += z[i] = g > 1 ? 1 : 0; }
+    let best = 0, n = 0, on = 0; for (let k = 1, s = 0; k <= K; k++) { s += z[K - k]; const v = 2 * s - k - 3 * (tot - s); if (v > best) { best = v; n = k; on = s; } } return n >= 4 && on >= .75 * n && tot - on <= 6 ? n / K : 0; }
   // 一組吃碰槓；中間那張是被叫的牌。看不懂但有東西時回傳 '?'
   group(p, g) { if (p === 0 && !this.band(g)) return null; const n = 'M' + p + '_' + g + '_', z = [0, 1, 2].map(q => this.slot(n + q)), t = z.map(a => a[0] < 34 && a[1] > .5 ? a[0] : -1);
     if (!(t[0] >= 0 && t[0] === t[1] && t[1] === t[2])) { const k = this.slot('K' + p + '_' + g), side = p & 1 ? [t[2]] : [t[0], t[2]]; if (k[0] < 34 && k[1] > .6 && t[1] !== k[0] && side.every(x => x === k[0])) return { k: 'mk', t: k[0], p: k[1] }; if (!(p & 1) && t[0] >= 0 && t[0] === t[2] && t[1] !== t[0]) return { k: 'mk', t: t[0], p: Math.min(z[0][1], z[2][1]) * .9 }; }

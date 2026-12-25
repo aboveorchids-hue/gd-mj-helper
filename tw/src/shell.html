@@ -76,7 +76,11 @@ video{width:100%;max-height:62vh;background:#000;border-radius:12px;display:bloc
 .drop{border:2px dashed var(--line);border-radius:14px;padding:26px 14px;text-align:center}
 .drop input{display:none}.btnlike{display:inline-block;border-radius:10px;padding:10px 20px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
 .stat{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px;flex-wrap:wrap}.dot{width:10px;height:10px;border-radius:50%;background:#a9a9a9;flex:none}.dot.ok{background:#23b37f}.dot.no{background:#e0a100}
-#pv{width:200px;border-radius:8px;background:#000;display:none;max-width:100%}
+/* 分享中：說明收起來；視窗很矮（和遊戲並排）時只留停止鈕、狀態和建議 */
+.bar0 .stat{margin:0;flex:1 1 240px}
+.sharing .intro,.sharing #help,.sharing:not(.lost) #rotL{display:none}
+@media (min-width:560px){.sharing .hw{display:grid;gap:4px 16px;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);grid-template-rows:auto 1fr}.sharing .hw>div:nth-child(2){grid-column:2;grid-row:1/3}.sharing .hw table.op{margin-top:0}}
+@media (max-height:560px){.sharing header{display:none}.sharing main{padding-top:6px}.sharing .card{padding:7px 12px;margin-bottom:6px}.sharing .bar0 button{padding:3px 12px;min-height:34px}.sharing .tile.huge{width:56px;height:76px;border-radius:9px}.sharing .tile.huge b{font-size:33px}.sharing .tile.huge i{font-size:14px;margin-top:3px}.sharing .adv .act{font-size:30px}.sharing .banner{padding:5px 10px}}
 /* 檢討 */
 .rv0{border:1px solid var(--line);border-radius:14px;margin-bottom:12px;background:var(--card);overflow:hidden}
 .rv0>.h{padding:10px 14px;display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
@@ -105,7 +109,7 @@ details.card{margin:0;padding:6px 14px}summary{cursor:pointer;color:var(--acc);f
     <label>底／台 <select id="tbl" aria-label="底和台的大小"></select></label>
     <label><input type="checkbox" id="voice">語音</label>
   </div>
-  <div class="seg" id="tabs"><button data-p="play" class="on">練習桌</button><button data-p="video">看錄影</button><button data-p="share">記錄對局</button></div>
+  <div class="seg" id="tabs"><button data-p="play" class="on">練習桌</button><button data-p="share">分享螢幕</button><button data-p="video">看錄影</button></div>
 </header>
 <main>
   <section class="page on" id="p-play">
@@ -137,12 +141,14 @@ details.card{margin:0;padding:6px 14px}summary{cursor:pointer;color:var(--acc);f
   </section>
   <section class="page" id="p-share">
     <div class="card">
-      <h2>記錄對局，打完一盤馬上檢討</h2>
-      <p>按「開始」分享整個螢幕，再回去打牌。這裡會安靜地把整盤記下來，<b>一盤結束就列出每一手的檢討</b>：你打了什麼、AI 會打什麼、差多少。打牌途中不會給提示，因為同桌是真人，邊打邊看答案對他們不公平，帳號也有風險。</p>
-      <div class="row"><button id="sStart" class="pri">開始</button><button id="sStop" disabled>停止</button><label>畫面方向 <select id="rot"><option value="auto">自動</option><option value="0">不轉</option><option value="1">順時針轉 90°</option><option value="3">逆時針轉 90°</option><option value="2">轉 180°</option></select></label></div>
-      <div class="stat"><span class="dot" id="sdot"></span><span id="sstat">還沒開始</span></div>
-      <canvas id="pv" width="480" height="360"></canvas><video id="shareV" playsinline muted></video>
+      <div class="intro"><h2>看牌局回顧，邊播邊提示</h2>
+      <p>按「開始」分享整個螢幕，再到神來也播牌局回顧。輪到你決定的時候，這裡會說該打哪張；播完還有每一手的檢討。</p>
+      <p><b>正在打的牌桌不會給提示</b>，只安靜記錄，一盤結束就列出每一手的檢討，因為同桌是真人。它看左上角有沒有「代打」鈕、有沒有倒數圈來分辨。</p>
+      <p class="mut sm">看自己的錄影也可以：播放時不提示，在你的倒數圈還在跑的時候按暫停，最多等 8 秒就有那一手的建議。想邊播邊提示，用「看錄影」打開檔案。</p></div>
+      <div class="row bar0"><button id="sStart" class="pri">開始</button><button id="sStop" disabled>停止</button><div class="stat"><span class="dot" id="sdot"></span><span id="sstat">還沒開始</span></div><label id="rotL">畫面方向 <select id="rot"><option value="auto">自動</option><option value="0">不轉</option><option value="1">順時針轉 90°</option><option value="3">逆時針轉 90°</option><option value="2">轉 180°</option></select></label></div>
+      <video id="shareV" playsinline muted></video>
     </div>
+    <div class="card adv" id="shint" aria-live="polite" hidden></div>
     <div id="sReview"></div>
   </section>
   <details class="card" id="help"><summary>說明、規則和目前的限制</summary><div id="helpBody"></div></details>
