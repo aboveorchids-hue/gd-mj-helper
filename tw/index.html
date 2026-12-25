@@ -68,13 +68,8 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
 .banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-radius:12px;padding:8px 12px;color:#fff;font-weight:800}.banner .act{font-size:34px}.banner.go{background:#0a7d5a}.banner.no{background:#55555b}.banner.ron{background:#c0261b}
 table.op{border-collapse:collapse;width:100%;font-size:13.5px;margin-top:8px;font-variant-numeric:tabular-nums}table.op th,table.op td{border-bottom:1px solid var(--line);padding:4px 3px;text-align:center}table.op th{color:var(--mut);font-weight:500;font-size:12px}table.op tr.b td{background:var(--accs)}table.op td.l{text-align:left;white-space:nowrap}
 .opp{margin-top:9px;font-size:13.5px;display:grid;gap:4px}.opp div{display:flex;align-items:center;gap:5px}.bar{display:inline-block;width:48px;flex:none;height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--warn)}
-/* 錄影 */
-.vid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr) 360px;align-items:start}@media (max-width:1000px){.vid{grid-template-columns:minmax(0,1fr)}}
-@media (min-width:701px){.vid.tall{grid-template-columns:min(46vw,54vh) minmax(0,1fr)}.vid.tall video{max-height:74vh}}
-video{width:100%;max-height:62vh;background:#000;border-radius:12px;display:block}
+/* 分享螢幕 */
 #shareV{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none;max-height:none}
-.drop{border:2px dashed var(--line);border-radius:14px;padding:26px 14px;text-align:center}
-.drop input{display:none}.btnlike{display:inline-block;border-radius:10px;padding:10px 20px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
 .stat{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px;flex-wrap:wrap}.dot{width:10px;height:10px;border-radius:50%;background:#a9a9a9;flex:none}.dot.ok{background:#23b37f}.dot.no{background:#e0a100}
 /* 分享中：說明收起來；視窗很矮（和遊戲並排）時只留停止鈕、狀態和建議 */
 .bar0 .stat{margin:0;flex:1 1 240px}
@@ -104,12 +99,12 @@ details.card{margin:0;padding:6px 14px}summary{cursor:pointer;color:var(--acc);f
 </head>
 <body>
 <header>
-  <h1>台灣麻將小助手<small>神來也 16 張・2026.12.25-2210</small></h1>
+  <h1>台灣麻將小助手<small>神來也 16 張・2026.12.25-2259</small></h1>
   <div class="row">
     <label>底／台 <select id="tbl" aria-label="底和台的大小"></select></label>
     <label><input type="checkbox" id="voice">語音</label>
   </div>
-  <div class="seg" id="tabs"><button data-p="play" class="on">練習桌</button><button data-p="share">分享螢幕</button><button data-p="video">看錄影</button></div>
+  <div class="seg" id="tabs"><button data-p="play" class="on">練習桌</button><button data-p="share">分享螢幕</button></div>
 </header>
 <main>
   <section class="page on" id="p-play">
@@ -126,25 +121,12 @@ details.card{margin:0;padding:6px 14px}summary{cursor:pointer;color:var(--acc);f
     </div>
     <div id="pReview"></div>
   </section>
-  <section class="page" id="p-video">
-    <div class="vid">
-      <div>
-        <div class="card drop" id="drop"><p><b>打開一段錄影</b>，播到要你決定的時候，旁邊會說該打哪張。播完還有每一手的檢討。</p><label class="btnlike">選錄影檔<input type="file" id="file" accept="video/*,.mov,.mp4,.webm"></label><p class="mut sm">用 iPad 的螢幕錄影錄下牌局就可以。檔案只在這台裝置上讀，不會上傳。</p></div>
-        <div id="vwrap" hidden><video id="vid" controls playsinline muted></video>
-          <div class="row" style="margin-top:8px"><label><input type="checkbox" id="vpause">輪到我決定時先暫停</label><label>播放速度 <select id="vrate"><option>1</option><option>2</option><option>4</option></select> 倍</label><button id="vfast" class="sm">快速看完整段，直接檢討</button><label class="btnlike" style="padding:5px 14px;font-size:14px">換一段<input type="file" id="file2" accept="video/*,.mov,.mp4,.webm" hidden></label></div>
-        </div>
-        <div class="stat"><span class="dot" id="vdot"></span><span id="vstat">還沒開始</span></div>
-      </div>
-      <div class="card adv" id="vhint" aria-live="polite"><p class="mut">建議會出現在這裡。</p></div>
-    </div>
-    <div id="vReview"></div>
-  </section>
   <section class="page" id="p-share">
     <div class="card">
       <div class="intro"><h2>看牌局回顧，邊播邊提示</h2>
       <p>按「開始」分享整個螢幕，再到神來也播牌局回顧。輪到你決定的時候，這裡會說該打哪張；播完還有每一手的檢討。</p>
       <p><b>正在打的牌桌不會給提示</b>，只安靜記錄，一盤結束就列出每一手的檢討，因為同桌是真人。它看左上角有沒有「代打」鈕、有沒有倒數圈來分辨。</p>
-      <p class="mut sm">看自己的錄影也可以：播放時不提示，在你的倒數圈還在跑的時候按暫停，最多等 8 秒就有那一手的建議。想邊播邊提示，用「看錄影」打開檔案。</p></div>
+      <p class="mut sm">看自己的錄影也可以：播放時不提示，在你的倒數圈還在跑的時候按暫停，最多等 8 秒就有那一手的建議。</p></div>
       <div class="row bar0"><button id="sStart" class="pri">開始</button><button id="sStop" disabled>停止</button><div class="stat"><span class="dot" id="sdot"></span><span id="sstat">還沒開始</span></div><label id="rotL">畫面方向 <select id="rot"><option value="auto">自動</option><option value="0">不轉</option><option value="1">順時針轉 90°</option><option value="3">逆時針轉 90°</option><option value="2">轉 180°</option></select></label></div>
       <video id="shareV" playsinline muted></video>
     </div>
@@ -301,7 +283,7 @@ if (typeof module !== 'undefined') module.exports = { Reader, TW };
 // 把一張張讀到的牌局狀態，串成完整牌譜（誰打了什麼、誰吃碰、我每次要決定時的手牌）
 // 座位：0 我、1 下家、2 對家、3 上家
 class Tracker {
-  constructor(o = {}) { this.o = o; this.hands = []; this.h = null; this.gone = 0; this.now = 0; this.nBack = 0; this.mAt = -1; this.jumped = false; }
+  constructor(o = {}) { this.o = o; this.hands = []; this.h = null; this.gone = 0; this.now = 0; this.nBack = 0; this.mAt = -1; }
   static blank(S) { return { wind: -1, windV: [0, 0, 0, 0], round: 0, roundV: [0, 0, 0, 0], dealer: -1, dealerV: [0, 0, 0, 0], streak: 0, streakV: 0, streakN: Array(10).fill(0), ev: [], disp: [[], [], [], []], meld: [[], [], [], []], fl: [0, 0, 0, 0], ting: [0, 0, 0, 0], left: -1, dec: [], partial: false, t0: 0, t1: 0, ended: false, hand: null, drawn: -1, first: null, seen: new Set() }; }
   static tmp() { return { grow: [null, null, null, null], fix: [{}, {}, {}, {}], meld: [null, null, null, null], meldN: [0, 0, 0, 0], mfix: [{}, {}, {}, {}], fl: ['', '', '', ''], ting: [0, 0, 0, 0], tingAt: [0, 0, 0, 0], hand: '', big: null, left: -1, leftN: 0, turnKey: '', claimKey: '', kong: [{}, {}, {}, {}], prev: null }; }
   start(S, t) { this.h = Tracker.blank(); this.h.t0 = t; this.nNew = 0; this.c = Tracker.tmp(); const n = S.riv.reduce((a, r) => a + r.length, 0) + S.meld.reduce((a, r) => a + r.length, 0); this.h.partial = n > 1; this.hands.push(this.h); this.sub = this.h.partial ? 3 : 0; }
@@ -311,11 +293,9 @@ class Tracker {
   lost(S, w, t) { const h = this.h, n = S.riv.reduce((a, r) => a + r.length, 0); let odd = 0; S.riv.forEach((r, p) => r.forEach((x, i) => { const y = h.disp[p][i]; if (y && x.t >= 0 && x.p > .5 && x.t !== y.t) odd++; }));
     const back = h.left >= 0 && S.left > h.left && (S.left < 45 || n > 2 || h.seen.has(S.hand.join())) || S.meld.some((m, p) => m.length < h.meld[p].length) && S.riv.some((r, p) => r.length > h.disp[p].length) && this.match(S) >= 0, // 後半：吃碰變少、被叫走的牌又回到牌河（只倒回一點點，剩餘張數沒變）
       far = h.ended && n > 0 && S.left >= 0 && S.hand.length === 16 - 3 * S.nm && S.hand.every(x => x >= 0) && !this.resume(S); // 一盤剛開始的樣子交給 isNew
-    if (S.left < 0 && odd < 3) return this.nBack > 0 || this.jumped; if (!back && odd < 3 && !far && !this.jumped) { this.nBack = 0; this.mAt = -1; return false; } this.nBack += w; const m = this.match(S); if (m >= 0) this.mAt = m; if (this.nBack < 4 && !this.jumped) return true;
-    const at = this.mAt; if (at >= 0) { this.nBack = 0; this.mAt = -1; this.jumped = false; h.left = S.left; if (at < h.ev.length || h.ended) this.back(at); return false; }
-    if (this.nBack < 12) return true; this.nBack = 0; this.jumped = false; if (!h.ended) { h.ended = true; h.t1 = t; } this.start(S, t); return false; }
-  // 影片被往回拖：馬上重新對位置
-  jump() { this.jumped = true; this.nBack = 0; this.mAt = -1; }
+    if (S.left < 0 && odd < 3) return this.nBack > 0; if (!back && odd < 3 && !far) { this.nBack = 0; this.mAt = -1; return false; } this.nBack += w; const m = this.match(S); if (m >= 0) this.mAt = m; if (this.nBack < 4) return true;
+    const at = this.mAt; if (at >= 0) { this.nBack = 0; this.mAt = -1; h.left = S.left; if (at < h.ev.length || h.ended) this.back(at); return false; }
+    if (this.nBack < 12) return true; this.nBack = 0; if (!h.ended) { h.ended = true; h.t1 = t; } this.start(S, t); return false; }
   // 牌譜走到第幾件事時，四家的牌河和吃碰跟畫面一模一樣（取最後面的；沒有就 -1）
   match(S) { const E = this.h.ev, R = [[], [], [], []], K = [[], [], [], []]; let at = -1, L = null; const eq = () => S.riv.every((r, p) => r.length === R[p].length && r.every((x, i) => x.t < 0 || x.t === R[p][i])) && S.meld.every((m, p) => m.length === K[p].length && m.every((x, i) => x.k === '?' || (x.k === 'mk') === (K[p][i].k === 'mk')));
     for (let i = 0; i <= E.length; i++) { if (eq()) at = i; const e = E[i]; if (!e || e.k === 'f') continue; if (e.k === 'd') { R[e.p].push(e.t); L = e; } else if (e.k === 'addk') { const m = K[e.p].find(m => m.k === 'pon' && m.t === e.t); if (m) m.k = 'mk'; } else { if (e.k !== 'ak' && L) R[L.p].pop(); K[e.p].push({ k: e.k, t: e.t }); } }
@@ -407,7 +387,6 @@ const HELP = `
 <li><b>正在打的牌桌</b>（有「代打」鈕或倒數圈）：同桌是真人，途中不給提示，只安靜記錄，打完那盤才給檢討。打到一半就停止的話，檢討要等 3 分鐘才能開。</li>
 <li><b>自己錄的影片</b>：畫面和正在打的牌桌一樣，所以播放時不提示。在你的倒數圈還在跑的時候按暫停，最多等 8 秒就有那一手的建議。</li>
 </ul>
-<p><b>看錄影</b>：直接打開錄影檔，邊播邊提示，也可以快速看完整段直接檢討。</p>
 <ul>
 <li><b>平均輸贏</b>是這一手之後整盤平均會贏或輸多少（照你選的底和台，已扣掉抽成），不是保證。</li>
 <li>AI 先用自己和自己打練出來的網路估每個選項，再把前 4 名各用幾百副「對手可能拿的牌」實際打一圈比較，約半秒。它只看你看得到的牌。和真人對打的強度沒有測過。</li>
@@ -577,7 +556,7 @@ function pEnd() { const g = P.g, B = BASE(), T = TAI(), pay = g.p.map(q => { con
   if (!$('#auto').checked && rec.dec.length) new Review($('#pReview'), rec, { title: `第 ${rec.n} 盤`, onDone: v => { const z = $('#pTot'); if (z && P.rec === rec) z.textContent = Math.round(v.sum.loss * TAI()).toLocaleString('en-US'); } }); while ($('#pReview').children.length > 8) $('#pReview').lastElementChild.remove();
   if ($('#auto').checked) { const tok = P.tok; setTimeout(() => { if (tok === P.tok) next(); }, Math.max(900, 5 * CFG.speed)); return; } openBox(h); $('#bNext').onclick = next; $('#bRev').onclick = () => { closeBox(); $('#acts').innerHTML = '<button class="go">下一盤</button>'; $('#acts').firstChild.onclick = next; $('#pReview').scrollIntoView({ behavior: 'smooth' }); }; }
 
-// ---------- 看錄影／分享螢幕：共用的讀牌迴圈 ----------
+// ---------- 分享螢幕：讀牌迴圈 ----------
 let RDP = null; const readerReady = () => RDP || (RDP = new Reader().init(RPACK));
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d', { willReadFrequently: true }); };
 class Watch {
@@ -593,42 +572,33 @@ class Watch {
     if (!this.geo) { const o = this.old, end = () => performance.now() / 1000; let g = null; // 牌桌剛才還在：先在畫面上找同樣大小的，切走再回來馬上就接得上；整個畫面找的話，找完要休息兩倍的時間，網頁才不會卡住
       if (o && now >= this.nearAt) { g = this.look(rd, o.rot, o.s); if (g.score < .74) g = null; this.nearAt = now + 3 * (end() - now) + .1; } if (!g && now >= this.tryAt) { const a = end(); g = this.locate(rd); const b = end(); this.tryAt = b + Math.max(2 * (b - a), this.q ? 0 : this.nread ? .8 : .25); }
       if (!g) { if (!this.q || this.nread) this.o.stat('no', '找不到牌桌（大廳、結算畫面時是正常的）'); this.T.feed({ ok: false }, t); this.check(); return; } this.geo = this.old = g; this.rot = g.rot; this.q = null; }
-    const S = rd.read(this.grab()); this.S = S; this.nread++; if (!S.ok) { if (++this.bad >= 10) { this.geo = null; this.bad = 0; } } else this.bad = 0; const news = this.T.feed(S, t), h = this.T.h; this.src.feed(S, h, t); if (S.ok) { const m = `剩 ${S.left >= 0 ? S.left : '？'} 張`, n = h ? h.dec.length : 0; this.o.stat('ok', this.o.say ? this.o.say(this.src, n, m) : `讀到牌桌：${n ? '這盤已記 ' + n + ' 個決定，' : ''}${m}`); } else this.o.stat('no', '等牌局畫面…');
-    for (const e of news) if (e.k === 'dec' && this.o.onDec) this.o.onDec(h, e.d); else if (e.k === 'back' && this.o.onBack) this.o.onBack(); this.check(); }
+    const S = rd.read(this.grab()); this.S = S; this.nread++; if (!S.ok) { if (++this.bad >= 10) { this.geo = null; this.bad = 0; } } else this.bad = 0; const news = this.T.feed(S, t), h = this.T.h; this.src.feed(S, h, t); if (S.ok) { const m = `剩 ${S.left >= 0 ? S.left : '？'} 張`, n = h ? h.dec.length : 0; this.o.stat('ok', this.o.say(this.src, n, m)); } else this.o.stat('no', '等牌局畫面…');
+    if (news.some(e => e.k === 'back')) this.o.onBack(); this.check(); }
   // 還沒過去的那個決定（之後只多了「被問的那張進了牌河」也算）
   now() { const h = this.T.h, D = h && !h.ended && h.dec[h.dec.length - 1]; if (!D || D.old) return null; let one = D.k === 'claim'; for (const e of h.ev.slice(D.at)) { if (e.k === 'f') continue; if (one && e.k === 'd' && e.p === D.from && e.t === D.tile && !e.call) { one = false; continue; } return null; } return D; }
   // 正在打的牌桌：牌桌消失滿 10 秒（或下一盤開始）才算打完，免得切走一下就先給檢討。還要等幾秒
-  wait(h) { return this.o.late && h.live !== false ? 8.7 - (this.T.now - h.t1) : 0; }
+  wait(h) { return h.live !== false ? 8.7 - (this.T.now - h.t1) : 0; }
   // 一盤結束就交出去檢討；如果只是畫面被蓋住、後來又接上，就收回。同一盤重看一次，只留最新的檢討
-  check(all) { const off = h => { this.rev.get(h).el.remove(); this.rev.delete(h); this.o.undo && this.o.undo(); }; for (const h of [...this.rev.keys()]) if (!this.T.hands.includes(h)) off(h);
+  check(all) { const off = h => { this.rev.get(h).el.remove(); this.rev.delete(h); this.o.undo(); }; for (const h of [...this.rev.keys()]) if (!this.T.hands.includes(h)) off(h);
     for (const h of this.T.hands) { if (this.rev.has(h)) { if (!h.ended) off(h); continue; } if (h.skip) continue; if (all) h.ended = true; if (!h.ended || !h.dec.length || (!all && h === this.T.h && (this.T.gone < 8 || this.wait(h) > 0))) continue; for (const g of [...this.rev.keys()]) if (g.first && h.first && g.first.join() === h.first.join()) { g.skip = true; off(g); } this.rev.set(h, this.o.onEnd(h)); } }
 }
 const statTo = (d, s) => (k, m) => { $(d).className = 'dot ' + (k || ''); $(s).textContent = m; };
 
-// 算這一手、顯示、念出來。Z：V 看錄影、S2 分享螢幕；Z.off()＝現在不該顯示。牌剛翻開時牌譜還會補幾件事（花、別人剛打的牌），等 0.5 秒沒再變才念
-function tell(Z, h, D) { const box = $(Z.box), r = D.adv = guard(() => { AIX.rate(BASE() / TAI(), RAKE()); return AIX.advise(h, D); }), tok = Z.dtok = {}, key = Z.w.T.hands.length + ':' + D.n + D.k + D.hand.join(), t0 = performance.now(); if (!Z.key || !Z.key.startsWith(key + ':')) box.innerHTML = '<p class="mut">輪到你，算這一手…</p>'; clearTimeout(Z.say);
-  deepen(h, D, true, () => Z.dtok !== tok).catch(() => r).then(() => { if (Z.dtok !== tok || Z.off() || D.adv !== r) return; box.innerHTML = hintH(r, D); Z.done = D; const go = key + ':' + r.best; Z.say = setTimeout(() => { if (go === Z.key || Z.dtok !== tok || Z.off()) return; const again = Z.key && Z.key.startsWith(key + ':'); Z.key = go; sayHint(r, D, go); if (!again && Z.first) Z.first(); }, Math.max(0, 500 - (performance.now() - t0))); }); }
-
-// 看錄影
-const V = { w: null, tok: 0, n: 0, box: '#vhint', off: () => V.fast, first: () => { if ($('#vpause').checked) $('#vid').pause(); } };
-async function vOpen(f) { if (!f) return; const v = $('#vid'); $('#drop').hidden = true; $('#vwrap').hidden = false; $('#vReview').innerHTML = ''; $('#vhint').innerHTML = '<p class="mut">按播放，輪到你決定時會出現建議。</p>'; if (V.url) URL.revokeObjectURL(V.url); V.url = URL.createObjectURL(f); V.n = 0; V.hold = false; V.fast = false; v.onloadedmetadata = () => $('#p-video .vid').classList.toggle('tall', v.videoHeight > v.videoWidth); v.src = V.url; const tok = ++V.tok; statTo('#vdot', '#vstat')('', '準備中…'); const [rd] = await Promise.all([readerReady(), AIP]); if (tok !== V.tok) return;
-  V.w = new Watch(v, { rot: () => '0', stat: statTo('#vdot', '#vstat'), onDec: (h, D) => { if (!V.fast) tell(V, h, D); }, undo: () => V.n--, onEnd: h => { if (!V.fast) $('#vhint').innerHTML = '<p>這盤結束了，每一手的檢討在下面。</p>'; return new Review($('#vReview'), h, { title: `第 ${++V.n} 盤`, fix: true }); } });
-  const proc = t => { const w = V.w; if (V.hold) return; if (t < w.last - .6) { w.T.jump(); w.last = -1; V.key = ''; } if (t - w.last < .12) return; if (V.fast && w.last >= 0) { V.lag = t - w.last > .22 ? V.lag + 1 : Math.max(0, V.lag - .34); if (V.lag >= 3 && v.playbackRate > 1) { v.playbackRate = Math.max(1, v.playbackRate - 1); V.lag = 0; } } w.last = t; w.frame(rd, t); };
-  const loop = (now, m) => { if (tok !== V.tok) return; proc(m ? m.mediaTime : v.currentTime); if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(loop); }; if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(loop); else { clearInterval(V.iv); V.iv = setInterval(() => { if (!v.paused) loop(); }, 60); }
-  v.onended = () => { V.w.check(true); vFast(false); statTo('#vdot', '#vstat')('ok', V.n ? `看完了，共 ${V.n} 盤` : '看完了，沒有讀到牌局'); }; v.onerror = () => { statTo('#vdot', '#vstat')('no', '這個檔案打不開'); }; try { await v.play(); } catch (e) { statTo('#vdot', '#vstat')('', '按影片上的播放鍵開始'); } }
-function vFast(on) { V.fast = on; V.lag = 0; const v = $('#vid'); v.playbackRate = on ? 4 : +$('#vrate').value; $('#vfast').textContent = on ? '改回正常播放' : '快速看完整段，直接檢討'; if (on) { $('#vhint').innerHTML = '<p>快速讀整段錄影中，打完的每一盤會列在下面。</p>'; v.play().catch(() => { }); } }
+// 算這一手、顯示、念出來。牌剛翻開時牌譜還會補幾件事（花、別人剛打的牌），等 0.5 秒沒再變才念
+function tell(h, D) { const box = $('#shint'), r = D.adv = guard(() => { AIX.rate(BASE() / TAI(), RAKE()); return AIX.advise(h, D); }), tok = S2.dtok = {}, key = S2.w.T.hands.length + ':' + D.n + D.k + D.hand.join(), t0 = performance.now(), off = () => S2.dtok !== tok || !S2.stream || !['replay', 'pause'].includes(S2.w.src.state); if (!S2.key || !S2.key.startsWith(key + ':')) box.innerHTML = '<p class="mut">輪到你，算這一手…</p>'; clearTimeout(S2.say);
+  deepen(h, D, true, () => S2.dtok !== tok).catch(() => r).then(() => { if (off() || D.adv !== r) return; box.innerHTML = hintH(r, D); S2.done = D; const go = key + ':' + r.best; S2.say = setTimeout(() => { if (go === S2.key || off()) return; S2.key = go; sayHint(r, D, go); }, Math.max(0, 500 - (performance.now() - t0))); }); }
 
 // 分享螢幕：牌局回顧（或影片停在我的倒數圈）→ 給建議；正在打的牌桌只安靜記錄，打完那盤才檢討
-const S2 = { stream: null, iv: 0, n: 0, w: null, D: null, idle: '', box: '#shint', off: () => !S2.stream || !['replay', 'pause'].includes(S2.w.src.state) };
+const S2 = { stream: null, iv: 0, n: 0, w: null, D: null, idle: '' };
 const SIDLE = { live: '<p class="mut">正在打的牌桌不給提示（同桌是真人），打完這盤就給檢討。</p><p class="mut sm">在看自己的錄影？想知道哪一手，就在你的倒數圈還在跑的時候按暫停，等幾秒這裡會有建議。</p>', hold: '<p class="mut">影片停在你這一手，再等幾秒就有建議。</p>', other: '<p class="mut">影片停在別家。停在你的倒數圈時，這裡才有建議。</p>', replay: '<p class="mut">牌局回顧：輪到你決定時，這裡會出現建議。</p>', wait: '<p class="mut">等牌局畫面…</p>', over: '<p class="mut">牌桌收掉了。這盤打完的話，10 秒內就會列出檢討。</p>', end: '<p>這盤結束了，每一手的檢討在下面。</p>' };
 const SSAY = (q, n, m) => ({ live: `正在打的牌桌：安靜記錄中，已記 ${n} 個決定，${m}`, other: `影片停住了，${m}`, replay: `牌局回顧：邊播邊提示，${m}`, pause: `影片停在你這一手，${m}`, hold: `影片停在你這一手？再等 ${Math.max(1, Math.ceil(q.left))} 秒就給建議`, wait: `讀到牌桌，正在看是不是回放，${m}` })[q.state];
 function sIdle(k) { if (S2.idle === k) return; S2.idle = k; S2.D = S2.dtok = null; S2.key = ''; clearTimeout(S2.say); $('#shint').innerHTML = SIDLE[k]; }
-// 每讀一張畫面看一次。回顧時上一手的建議留著，到下一手才換；影片暫停後繼續播，那一手過去就收起來
-function sTick() { const w = S2.w, k = w.src.state, h = w.T.h, z = h && h.dec[h.dec.length - 1], D = w.now() || (k === 'replay' && !S2.D && z && !z.old ? z : null); if ((k === 'replay' || k === 'pause') && D) { if (S2.D !== D) { S2.idle = ''; S2.D = D; S2.by = k; tell(S2, h, D); } return; }
+// 每讀一張畫面看一次。回顧時上一手的建議留著，到下一手才換（播得很快、那一手已經過去也照樣說）；影片暫停後繼續播，那一手過去就收起來
+function sTick() { const w = S2.w, k = w.src.state, h = w.T.h, z = h && h.dec[h.dec.length - 1], D = w.now() || (k === 'replay' && z && !z.old ? z : null); if ((k === 'replay' || k === 'pause') && D) { if (S2.D !== D) { S2.idle = ''; S2.D = D; S2.by = k; tell(h, D); } return; }
   if (S2.D && (k === 'replay' || k === 'wait' || (k === 'live' && S2.by === 'pause' && D === S2.D && S2.done === D)) || k === 'wait' && S2.idle === 'end') return; sIdle(k === 'pause' ? 'other' : k === 'wait' && h && h.ended && h.live && h.dec.length && !w.rev.has(h) ? 'over' : k); }
-async function sStart() { const st = statTo('#sdot', '#sstat'); if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { st('no', '這個瀏覽器不能分享螢幕，請先用 iPad 的螢幕錄影錄下來，再用「看錄影」'); return; } let s; try { s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: false }); } catch (e) { st('no', window.top !== window.self ? '嵌在別的網頁裡不能分享螢幕，請改用「看錄影」，或用獨立的網址打開' : '沒有開始分享（' + e.message + '）'); return; }
+async function sStart() { const st = statTo('#sdot', '#sstat'); if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { st('no', '這個瀏覽器不能分享螢幕，請改用 iPad 的 Safari 或電腦的 Chrome 打開'); return; } let s; try { s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: false }); } catch (e) { st('no', window.top !== window.self ? '嵌在別的網頁裡不能分享螢幕，請用獨立的網址打開' : '沒有開始分享（' + e.message + '）'); return; }
   S2.stream = s; const v = $('#shareV'); v.srcObject = s; await Promise.race([v.play().catch(() => { }), sleep(3000)]); s.getVideoTracks()[0].addEventListener('ended', sStop); $('#sStart').disabled = true; $('#sStop').disabled = false; document.body.classList.add('sharing'); $('#shint').hidden = false; S2.idle = ''; st('', '準備中…'); const [rd] = await Promise.all([readerReady(), AIP]); if (S2.stream !== s) return;
-  const stat = (k, m) => { st(k, m); document.body.classList.toggle('lost', k === 'no'); }; S2.w = new Watch(v, { rot: () => CFG.rot, stat, say: SSAY, onBack: () => S2.key = '', late: true, undo: () => S2.n--, onEnd: h => { speak('這盤記好了，可以看檢討'); sIdle('end'); return new Review($('#sReview'), h, { title: `第 ${++S2.n} 盤`, fix: true }); } }); const t0 = performance.now(); let busy = false; clearInterval(S2.iv); S2.iv = setInterval(() => { if (busy || !S2.stream) return; busy = true; try { S2.w.frame(rd, (performance.now() - t0) / 1000); sTick(); } finally { busy = false; } }, 125); sIdle('wait'); }
+  const stat = (k, m) => { st(k, m); document.body.classList.toggle('lost', k === 'no'); }; S2.w = new Watch(v, { rot: () => CFG.rot, stat, say: SSAY, onBack: () => S2.key = '', undo: () => S2.n--, onEnd: h => { speak('這盤記好了，可以看檢討'); sIdle('end'); return new Review($('#sReview'), h, { title: `第 ${++S2.n} 盤`, fix: true }); } }); const t0 = performance.now(); let busy = false; clearInterval(S2.iv); S2.iv = setInterval(() => { if (busy || !S2.stream) return; busy = true; try { S2.w.frame(rd, (performance.now() - t0) / 1000); sTick(); } finally { busy = false; } }, 125); sIdle('wait'); }
 function sStop() { clearInterval(S2.iv); if (S2.stream) S2.stream.getTracks().forEach(t => t.stop()); S2.stream = null; clearTimeout(S2.say); S2.dtok = null; $('#sStart').disabled = false; $('#sStop').disabled = true; $('#shint').hidden = true; document.body.classList.remove('sharing', 'lost'); const st = statTo('#sdot', '#sstat'), w = S2.w; if (w) { const h = w.T.h; if (h && (h.live === false || h.ended && w.wait(h) <= 0)) w.check(true); // 牌局回顧看到一半就停：馬上檢討看過的部分
     if (h && !w.rev.has(h) && !h.skip && h.dec.length) { let n = h.ended ? Math.ceil(w.wait(h)) : 180; const b = document.createElement('button'), tick = () => { b.textContent = n > 0 ? `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')} 後可以看檢討` : '看這一盤的檢討'; b.disabled = n > 0; }; b.className = 'sm'; b.style.marginLeft = '8px'; st('', h.ended ? '停止了。' : '停止了。最後一盤還沒看到結束，為了不變成打牌途中的提示，等 3 分鐘再給。'); tick(); const iv = setInterval(() => { if (S2.w !== w) return clearInterval(iv); n--; tick(); if (n <= 0) clearInterval(iv); }, 1000); b.onclick = () => { b.remove(); w.check(true); }; $('#sstat').append(b); return; } } st('', S2.n ? `停止了，共記錄 ${S2.n} 盤` : '停止了'); }
 
@@ -638,8 +608,7 @@ function init() {
   $('#voice').checked = CFG.voice; $('#voice').onchange = e => { CFG.voice = e.target.checked; saveCfg(); VO.last = ''; if (CFG.voice) speak('語音提示開啟'); else if (window.speechSynthesis) speechSynthesis.cancel(); };
   for (const k of ['hintMode', 'foe', 'speed']) { $('#' + k).value = CFG[k]; $('#' + k).onchange = e => { CFG[k] = e.target.value; saveCfg(); if (P.g && k === 'hintMode') pDraw(); }; } $('#rot').value = CFG.rot; $('#rot').onchange = e => { CFG.rot = e.target.value; saveCfg(); if (S2.w) S2.w.geo = null; };
   $('#auto').onchange = () => { if ($('#auto').checked && P.wait) { const o = P.D.adv.opts[P.D.adv.best]; P.wait({ a: o.a, t: o.t, ting: o.ting }); } }; let arm = 0; $('#newGame').onclick = () => { if (P.n <= 1 || Date.now() - arm < 3000) pNew(); else { arm = Date.now(); toast('分數會歸零：3 秒內再按一次'); } };
-  $('#tabs').onclick = e => { const p = e.target.dataset.p; if (!p) return; document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.p === p)); document.querySelectorAll('.page').forEach(x => x.classList.toggle('on', x.id === 'p-' + p)); if (p !== 'video') $('#vid').pause(); if (p !== 'play') readerReady(); };
-  $('#file').onchange = e => { vOpen(e.target.files[0]); e.target.value = ''; }; $('#file2').onchange = e => { vOpen(e.target.files[0]); e.target.value = ''; }; $('#vrate').onchange = () => { if (!V.fast) $('#vid').playbackRate = +$('#vrate').value; }; $('#vfast').onclick = () => { const v = $('#vid'); if (V.fast) { vFast(false); return; } if (!V.w) return; v.pause(); V.hold = true; v.onseeked = () => { v.onseeked = null; V.w.reset(true); V.n = 0; $('#vReview').innerHTML = ''; V.hold = false; vFast(true); }; v.currentTime = 0; };
+  $('#tabs').onclick = e => { const p = e.target.dataset.p; if (!p) return; document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.p === p)); document.querySelectorAll('.page').forEach(x => x.classList.toggle('on', x.id === 'p-' + p)); if (p === 'share') readerReady(); };
   $('#sStart').onclick = sStart; $('#sStop').onclick = sStop; $('#mask').onclick = e => { if (e.target === $('#mask') && $('#box [data-x]')) closeBox(); }; $('#helpBody').innerHTML = HELP; AIP.then(pNew).catch(e => { $('#hint').innerHTML = '<p class="warn">AI 載入失敗：' + e.message + '</p>'; }); }
 
 init();

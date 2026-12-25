@@ -1,7 +1,7 @@
 // 把一張張讀到的牌局狀態，串成完整牌譜（誰打了什麼、誰吃碰、我每次要決定時的手牌）
 // 座位：0 我、1 下家、2 對家、3 上家
 class Tracker {
-  constructor(o = {}) { this.o = o; this.hands = []; this.h = null; this.gone = 0; this.now = 0; this.nBack = 0; this.mAt = -1; this.jumped = false; }
+  constructor(o = {}) { this.o = o; this.hands = []; this.h = null; this.gone = 0; this.now = 0; this.nBack = 0; this.mAt = -1; }
   static blank(S) { return { wind: -1, windV: [0, 0, 0, 0], round: 0, roundV: [0, 0, 0, 0], dealer: -1, dealerV: [0, 0, 0, 0], streak: 0, streakV: 0, streakN: Array(10).fill(0), ev: [], disp: [[], [], [], []], meld: [[], [], [], []], fl: [0, 0, 0, 0], ting: [0, 0, 0, 0], left: -1, dec: [], partial: false, t0: 0, t1: 0, ended: false, hand: null, drawn: -1, first: null, seen: new Set() }; }
   static tmp() { return { grow: [null, null, null, null], fix: [{}, {}, {}, {}], meld: [null, null, null, null], meldN: [0, 0, 0, 0], mfix: [{}, {}, {}, {}], fl: ['', '', '', ''], ting: [0, 0, 0, 0], tingAt: [0, 0, 0, 0], hand: '', big: null, left: -1, leftN: 0, turnKey: '', claimKey: '', kong: [{}, {}, {}, {}], prev: null }; }
   start(S, t) { this.h = Tracker.blank(); this.h.t0 = t; this.nNew = 0; this.c = Tracker.tmp(); const n = S.riv.reduce((a, r) => a + r.length, 0) + S.meld.reduce((a, r) => a + r.length, 0); this.h.partial = n > 1; this.hands.push(this.h); this.sub = this.h.partial ? 3 : 0; }
@@ -11,11 +11,9 @@ class Tracker {
   lost(S, w, t) { const h = this.h, n = S.riv.reduce((a, r) => a + r.length, 0); let odd = 0; S.riv.forEach((r, p) => r.forEach((x, i) => { const y = h.disp[p][i]; if (y && x.t >= 0 && x.p > .5 && x.t !== y.t) odd++; }));
     const back = h.left >= 0 && S.left > h.left && (S.left < 45 || n > 2 || h.seen.has(S.hand.join())) || S.meld.some((m, p) => m.length < h.meld[p].length) && S.riv.some((r, p) => r.length > h.disp[p].length) && this.match(S) >= 0, // 後半：吃碰變少、被叫走的牌又回到牌河（只倒回一點點，剩餘張數沒變）
       far = h.ended && n > 0 && S.left >= 0 && S.hand.length === 16 - 3 * S.nm && S.hand.every(x => x >= 0) && !this.resume(S); // 一盤剛開始的樣子交給 isNew
-    if (S.left < 0 && odd < 3) return this.nBack > 0 || this.jumped; if (!back && odd < 3 && !far && !this.jumped) { this.nBack = 0; this.mAt = -1; return false; } this.nBack += w; const m = this.match(S); if (m >= 0) this.mAt = m; if (this.nBack < 4 && !this.jumped) return true;
-    const at = this.mAt; if (at >= 0) { this.nBack = 0; this.mAt = -1; this.jumped = false; h.left = S.left; if (at < h.ev.length || h.ended) this.back(at); return false; }
-    if (this.nBack < 12) return true; this.nBack = 0; this.jumped = false; if (!h.ended) { h.ended = true; h.t1 = t; } this.start(S, t); return false; }
-  // 影片被往回拖：馬上重新對位置
-  jump() { this.jumped = true; this.nBack = 0; this.mAt = -1; }
+    if (S.left < 0 && odd < 3) return this.nBack > 0; if (!back && odd < 3 && !far) { this.nBack = 0; this.mAt = -1; return false; } this.nBack += w; const m = this.match(S); if (m >= 0) this.mAt = m; if (this.nBack < 4) return true;
+    const at = this.mAt; if (at >= 0) { this.nBack = 0; this.mAt = -1; h.left = S.left; if (at < h.ev.length || h.ended) this.back(at); return false; }
+    if (this.nBack < 12) return true; this.nBack = 0; if (!h.ended) { h.ended = true; h.t1 = t; } this.start(S, t); return false; }
   // 牌譜走到第幾件事時，四家的牌河和吃碰跟畫面一模一樣（取最後面的；沒有就 -1）
   match(S) { const E = this.h.ev, R = [[], [], [], []], K = [[], [], [], []]; let at = -1, L = null; const eq = () => S.riv.every((r, p) => r.length === R[p].length && r.every((x, i) => x.t < 0 || x.t === R[p][i])) && S.meld.every((m, p) => m.length === K[p].length && m.every((x, i) => x.k === '?' || (x.k === 'mk') === (K[p][i].k === 'mk')));
     for (let i = 0; i <= E.length; i++) { if (eq()) at = i; const e = E[i]; if (!e || e.k === 'f') continue; if (e.k === 'd') { R[e.p].push(e.t); L = e; } else if (e.k === 'addk') { const m = K[e.p].find(m => m.k === 'pon' && m.t === e.t); if (m) m.k = 'mk'; } else { if (e.k !== 'ak' && L) R[L.p].pop(); K[e.p].push({ k: e.k, t: e.t }); } }

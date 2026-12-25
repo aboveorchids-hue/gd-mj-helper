@@ -68,13 +68,8 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
 .banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-radius:12px;padding:8px 12px;color:#fff;font-weight:800}.banner .act{font-size:34px}.banner.go{background:#0a7d5a}.banner.no{background:#55555b}.banner.ron{background:#c0261b}
 table.op{border-collapse:collapse;width:100%;font-size:13.5px;margin-top:8px;font-variant-numeric:tabular-nums}table.op th,table.op td{border-bottom:1px solid var(--line);padding:4px 3px;text-align:center}table.op th{color:var(--mut);font-weight:500;font-size:12px}table.op tr.b td{background:var(--accs)}table.op td.l{text-align:left;white-space:nowrap}
 .opp{margin-top:9px;font-size:13.5px;display:grid;gap:4px}.opp div{display:flex;align-items:center;gap:5px}.bar{display:inline-block;width:48px;flex:none;height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--warn)}
-/* 錄影 */
-.vid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr) 360px;align-items:start}@media (max-width:1000px){.vid{grid-template-columns:minmax(0,1fr)}}
-@media (min-width:701px){.vid.tall{grid-template-columns:min(46vw,54vh) minmax(0,1fr)}.vid.tall video{max-height:74vh}}
-video{width:100%;max-height:62vh;background:#000;border-radius:12px;display:block}
+/* 分享螢幕 */
 #shareV{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none;max-height:none}
-.drop{border:2px dashed var(--line);border-radius:14px;padding:26px 14px;text-align:center}
-.drop input{display:none}.btnlike{display:inline-block;border-radius:10px;padding:10px 20px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
 .stat{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px;flex-wrap:wrap}.dot{width:10px;height:10px;border-radius:50%;background:#a9a9a9;flex:none}.dot.ok{background:#23b37f}.dot.no{background:#e0a100}
 /* 分享中：說明收起來；視窗很矮（和遊戲並排）時只留停止鈕、狀態和建議 */
 .bar0 .stat{margin:0;flex:1 1 240px}
@@ -109,7 +104,7 @@ details.card{margin:0;padding:6px 14px}summary{cursor:pointer;color:var(--acc);f
     <label>底／台 <select id="tbl" aria-label="底和台的大小"></select></label>
     <label><input type="checkbox" id="voice">語音</label>
   </div>
-  <div class="seg" id="tabs"><button data-p="play" class="on">練習桌</button><button data-p="share">分享螢幕</button><button data-p="video">看錄影</button></div>
+  <div class="seg" id="tabs"><button data-p="play" class="on">練習桌</button><button data-p="share">分享螢幕</button></div>
 </header>
 <main>
   <section class="page on" id="p-play">
@@ -126,25 +121,12 @@ details.card{margin:0;padding:6px 14px}summary{cursor:pointer;color:var(--acc);f
     </div>
     <div id="pReview"></div>
   </section>
-  <section class="page" id="p-video">
-    <div class="vid">
-      <div>
-        <div class="card drop" id="drop"><p><b>打開一段錄影</b>，播到要你決定的時候，旁邊會說該打哪張。播完還有每一手的檢討。</p><label class="btnlike">選錄影檔<input type="file" id="file" accept="video/*,.mov,.mp4,.webm"></label><p class="mut sm">用 iPad 的螢幕錄影錄下牌局就可以。檔案只在這台裝置上讀，不會上傳。</p></div>
-        <div id="vwrap" hidden><video id="vid" controls playsinline muted></video>
-          <div class="row" style="margin-top:8px"><label><input type="checkbox" id="vpause">輪到我決定時先暫停</label><label>播放速度 <select id="vrate"><option>1</option><option>2</option><option>4</option></select> 倍</label><button id="vfast" class="sm">快速看完整段，直接檢討</button><label class="btnlike" style="padding:5px 14px;font-size:14px">換一段<input type="file" id="file2" accept="video/*,.mov,.mp4,.webm" hidden></label></div>
-        </div>
-        <div class="stat"><span class="dot" id="vdot"></span><span id="vstat">還沒開始</span></div>
-      </div>
-      <div class="card adv" id="vhint" aria-live="polite"><p class="mut">建議會出現在這裡。</p></div>
-    </div>
-    <div id="vReview"></div>
-  </section>
   <section class="page" id="p-share">
     <div class="card">
       <div class="intro"><h2>看牌局回顧，邊播邊提示</h2>
       <p>按「開始」分享整個螢幕，再到神來也播牌局回顧。輪到你決定的時候，這裡會說該打哪張；播完還有每一手的檢討。</p>
       <p><b>正在打的牌桌不會給提示</b>，只安靜記錄，一盤結束就列出每一手的檢討，因為同桌是真人。它看左上角有沒有「代打」鈕、有沒有倒數圈來分辨。</p>
-      <p class="mut sm">看自己的錄影也可以：播放時不提示，在你的倒數圈還在跑的時候按暫停，最多等 8 秒就有那一手的建議。想邊播邊提示，用「看錄影」打開檔案。</p></div>
+      <p class="mut sm">看自己的錄影也可以：播放時不提示，在你的倒數圈還在跑的時候按暫停，最多等 8 秒就有那一手的建議。</p></div>
       <div class="row bar0"><button id="sStart" class="pri">開始</button><button id="sStop" disabled>停止</button><div class="stat"><span class="dot" id="sdot"></span><span id="sstat">還沒開始</span></div><label id="rotL">畫面方向 <select id="rot"><option value="auto">自動</option><option value="0">不轉</option><option value="1">順時針轉 90°</option><option value="3">逆時針轉 90°</option><option value="2">轉 180°</option></select></label></div>
       <video id="shareV" playsinline muted></video>
     </div>
