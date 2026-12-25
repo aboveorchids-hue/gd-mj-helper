@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>台灣麻將小助手（神來也 16 張）</title>
+<style>
+:root{--bg:#f4f1ea;--card:#fff;--ink:#1d1d1f;--mut:#6e6e73;--line:#ddd6c8;--acc:#0a7d5a;--accs:#e2f3ec;--warn:#c4441c;--hl:#ffe9a8;--felt:#1f6b50;--felt2:#17523d;--felti:#eaf5ef;--bad:#c0261b}
+@media (prefers-color-scheme:dark){:root{--bg:#141414;--card:#1f1f1f;--ink:#eee;--mut:#a2a2a6;--line:#363636;--acc:#1f9e74;--accs:#17352b;--warn:#ff8a63;--hl:#5a4a10;--felt:#184f3c;--felt2:#113a2c;--bad:#e2564b}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font:15px/1.5 -apple-system,"PingFang TC","Heiti TC","Noto Sans TC","Noto Sans CJK TC",sans-serif;background:var(--bg);color:var(--ink);-webkit-tap-highlight-color:transparent;padding-bottom:env(safe-area-inset-bottom)}
+header{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:9px max(14px,env(safe-area-inset-left));background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+h1{font-size:17px;margin:0;font-weight:700}h1 small{font-weight:400;color:var(--mut);font-size:12px;margin-left:6px}
+h2{font-size:16px;margin:0 0 6px}
+button,select{font:inherit;color:var(--ink)}
+button{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px 14px;cursor:pointer;min-height:40px;touch-action:manipulation}
+button:disabled{opacity:.45;cursor:default}
+button.pri{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+button.sm{padding:3px 10px;min-height:32px;border-radius:8px;font-size:14px}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #4a90e2;outline-offset:1px}
+select{padding:7px 8px;border-radius:9px;border:1px solid var(--line);background:var(--card);min-height:38px}
+.seg{display:flex;margin-left:auto;border:1px solid var(--line);border-radius:11px;overflow:hidden}
+.seg button{border:0;border-radius:0;border-left:1px solid var(--line)}.seg button:first-child{border-left:0}.seg button.on{background:var(--acc);color:#fff;font-weight:600}
+main{padding:12px max(14px,env(safe-area-inset-left)) 60px;max-width:1420px;margin:0 auto}
+.page{display:none}.page.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px}
+.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+.row label{display:inline-flex;align-items:center;gap:6px;font-size:14px}
+.mut{color:var(--mut)}.sm{font-size:13px}.warn{color:var(--warn)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+/* 牌 */
+.tile{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;width:30px;height:41px;border-radius:5px;background:#fffdf6;border:1px solid #cfc6b0;box-shadow:0 2px 0 #c9bfa6;color:#222;line-height:1;vertical-align:middle;font-weight:700;flex:none;position:relative}
+.tile b{font-size:17px}.tile i{font-style:normal;font-size:10px;margin-top:2px}
+.tile.man{color:#c0261b}.tile.hon b{font-size:18px}.tile.red{color:#c0261b}.tile.grn{color:#147a3b}.tile.blu{color:#4a6fa5}.tile.wind{color:#222}
+.tile.pic{padding:3px 2px}.tile.pic svg{width:100%;height:100%;display:block}
+.tile.xs{width:22px;height:30px;border-radius:4px;box-shadow:0 1px 0 #c9bfa6}.tile.xs b{font-size:13px}.tile.xs i{font-size:8px;margin-top:1px}.tile.xs.hon b{font-size:14px}.tile.xs.pic{padding:2px 1px}
+.tile.mid{width:38px;height:52px;border-radius:7px}.tile.mid b{font-size:22px}.tile.mid i{font-size:11px}.tile.mid.hon b{font-size:23px}
+.tile.huge{width:74px;height:100px;border-radius:11px;border-width:2px;box-shadow:0 4px 0 #c9bfa6}.tile.huge b{font-size:44px}.tile.huge i{font-size:18px;margin-top:4px}.tile.huge.hon b{font-size:48px}.tile.huge.pic{padding:7px 5px}
+.tile.back{background:linear-gradient(#3b9474,#2c7a5f);border-color:#1d5a45;box-shadow:0 2px 0 #1d5a45}.tile.none{background:transparent;border-style:dashed;box-shadow:none;color:var(--mut)}
+.tile.dim{opacity:.42}.tile.last{outline:3px solid #ffc933;outline-offset:0}.tile.best{outline:3px solid #23b37f}.tile.mine{outline:3px solid #e8743b}.tile.best.mine{outline-color:#23b37f}
+.fl{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#fff6fb;border:1px solid #e3b9d3;color:#a02677;font-size:12px;font-weight:700;margin-right:2px}.fl.on{background:#a02677;color:#fff;border-color:#a02677}
+.tiles{display:flex;flex-wrap:wrap;gap:3px}
+.meld{display:inline-flex;gap:1px;margin:0 7px 3px 0;vertical-align:middle}
+/* 牌桌 */
+.play{display:grid;gap:12px;grid-template-columns:minmax(0,1fr) 340px;align-items:start}
+@media (max-width:1000px){.play{grid-template-columns:minmax(0,1fr)}}
+.felt{background:radial-gradient(circle at 50% 40%,var(--felt),var(--felt2));border-radius:16px;padding:10px;color:var(--felti)}
+.tbl{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);grid-template-areas:"up op dn" "up ct dn" "up me dn"}
+.seat{background:rgba(0,0,0,.17);border-radius:11px;padding:7px 8px;min-width:0;border:2px solid transparent}
+.seat.cur{border-color:#ffc933}
+.seat .hd{display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;font-size:13px;margin-bottom:4px}.seat .hd b{font-size:14px}
+.seat .ml:empty{display:none}.seat .ml{margin-bottom:2px}.seat .rv{display:flex;flex-wrap:wrap;gap:2px;min-height:32px}
+.bdg{border-radius:5px;padding:0 6px;font-size:12px;font-weight:700;color:#fff;background:#c0261b;line-height:18px}.bdg.t{background:#e0a100;color:#2a1c00}
+.ctr{display:flex;align-items:center;justify-content:center;gap:14px;font-size:14px}.ctr b{font-size:20px;color:#ffe08a}
+.hand{display:flex;flex-wrap:wrap;gap:3px;align-items:flex-end;justify-content:center;margin-top:12px;min-height:66px}
+.hand .tl{padding:0;border:0;background:none;min-height:0;position:relative;transition:transform .12s;color:inherit}.hand .tl.sel{transform:translateY(-9px)}.hand .gap{width:12px}
+.hand .tile{width:clamp(20px,calc((100vw - 90px)/18.4),43px);height:clamp(28px,calc((100vw - 90px)/18.4*1.36),58px)}.hand .tile b{font-size:clamp(12px,2.3vw,24px)}.hand .tile i{font-size:clamp(7px,1.1vw,12px)}
+@media (min-width:1001px){.hand .tile{width:clamp(28px,calc((100vw - 470px)/18.4),44px);height:clamp(38px,calc((100vw - 470px)/18.4*1.36),60px)}.hand .tile b{font-size:clamp(15px,1.7vw,24px)}}
+.tag{position:absolute;top:-17px;left:50%;transform:translateX(-50%);font-size:11px;font-weight:700;background:#23b37f;color:#fff;border-radius:5px;padding:0 5px;line-height:16px;white-space:nowrap}
+.acts{display:flex;gap:9px;justify-content:center;flex-wrap:wrap;margin-top:12px;min-height:50px}
+.acts button{min-width:76px;font-size:18px;font-weight:700;border-radius:13px;border:0;background:#f7f3e6;color:#1d1d1f;padding:8px 14px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.acts button.go{background:#ffc933}.acts button.win{background:#d8362a;color:#fff}.acts button.sug{outline:4px solid #23b37f;outline-offset:1px}
+@media (max-width:600px){.tbl{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"op op" "up dn" "ct ct" "me me"}.felt{padding:7px}.tile.xs{width:19px;height:26px}.tile.xs b{font-size:11px}.hand{gap:2px}.hand .tile{width:calc((100vw - 66px)/9.6);height:calc((100vw - 66px)/9.6*1.32);max-width:42px;max-height:56px}.hand .tile b{font-size:19px}.hand .tile i{font-size:10px}.seg{margin-left:0;width:100%}.seg button{flex:1;padding:8px 4px}}
+/* 建議 */
+.adv .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.adv .act{font-size:38px;font-weight:900;line-height:1.1}.adv .why{font-size:14px;color:var(--mut)}
+.adv .nx{display:flex;align-items:center;gap:7px;font-weight:700}
+.banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-radius:12px;padding:8px 12px;color:#fff;font-weight:800}.banner .act{font-size:34px}.banner.go{background:#0a7d5a}.banner.no{background:#55555b}.banner.ron{background:#c0261b}
+table.op{border-collapse:collapse;width:100%;font-size:13.5px;margin-top:8px;font-variant-numeric:tabular-nums}table.op th,table.op td{border-bottom:1px solid var(--line);padding:4px 3px;text-align:center}table.op th{color:var(--mut);font-weight:500;font-size:12px}table.op tr.b td{background:var(--accs)}table.op td.l{text-align:left;white-space:nowrap}
+.opp{margin-top:9px;font-size:13.5px;display:grid;gap:4px}.opp div{display:flex;align-items:center;gap:5px}.bar{display:inline-block;width:48px;flex:none;height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--warn)}
+/* 錄影 */
+.vid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr) 360px;align-items:start}@media (max-width:1000px){.vid{grid-template-columns:minmax(0,1fr)}}
+@media (min-width:701px){.vid.tall{grid-template-columns:min(46vw,54vh) minmax(0,1fr)}.vid.tall video{max-height:74vh}}
+video{width:100%;max-height:62vh;background:#000;border-radius:12px;display:block}
+#shareV{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none;max-height:none}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:26px 14px;text-align:center}
+.drop input{display:none}.btnlike{display:inline-block;border-radius:10px;padding:10px 20px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
+.stat{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px;flex-wrap:wrap}.dot{width:10px;height:10px;border-radius:50%;background:#a9a9a9;flex:none}.dot.ok{background:#23b37f}.dot.no{background:#e0a100}
+#pv{width:200px;border-radius:8px;background:#000;display:none;max-width:100%}
+/* 檢討 */
+.rv0{border:1px solid var(--line);border-radius:14px;margin-bottom:12px;background:var(--card);overflow:hidden}
+.rv0>.h{padding:10px 14px;display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
+.dec{border-bottom:1px solid var(--line)}.dec:last-child{border-bottom:0}
+.dec>button{width:100%;border:0;border-radius:0;background:none;text-align:left;padding:7px 12px;display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:0}
+.dec .n{color:var(--mut);font-size:13px;text-align:right}.dec .tiles{gap:2px}.dec .sayx{font-size:13.5px;margin-top:3px}
+.pill{border-radius:20px;padding:1px 10px;font-size:13px;font-weight:700;white-space:nowrap;background:var(--accs);color:var(--acc)}.pill.m{background:#fbeecb;color:#7a5200}.pill.x{background:#fbdcd6;color:#a11d10}.pill.q{background:var(--line);color:var(--mut)}
+@media (prefers-color-scheme:dark){.pill.m{background:#4a3a0d;color:#ffd772}.pill.x{background:#4d1c16;color:#ff9f93}.pill{color:#6fdcb4}}
+.det{padding:4px 12px 14px;display:none}.dec.open .det{display:grid;gap:12px;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}@media (max-width:900px){.dec.open .det{grid-template-columns:minmax(0,1fr)}}
+.det .felt{padding:7px}
+.fix{display:flex;gap:6px 12px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--line);font-size:14px;align-items:center}.fix select{min-height:32px;padding:3px 5px}
+/* 視窗 */
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:20;padding:14px}.mask.on{display:flex}
+.box{background:var(--card);border-radius:16px;padding:16px;max-width:680px;width:100%;max-height:92vh;overflow:auto}
+.box h2{font-size:21px}.items{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.items span{border:1px solid var(--line);border-radius:8px;padding:2px 9px}
+.pay{width:100%;border-collapse:collapse;margin:8px 0;font-variant-numeric:tabular-nums}.pay td,.pay th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right}.pay th{color:var(--mut);font-weight:500;font-size:13px}.pay td:first-child,.pay th:first-child{text-align:left}
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#222;color:#fff;border-radius:12px;padding:10px 16px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:30;max-width:92vw}#toast.on{opacity:.96}
+details.card{margin:0;padding:6px 14px}summary{cursor:pointer;color:var(--acc);font-weight:600;min-height:32px}details li{margin:3px 0}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>台灣麻將小助手<small>神來也 16 張・/*VERSION*/</small></h1>
+  <div class="row">
+    <label>底／台 <select id="tbl" aria-label="底和台的大小"></select></label>
+    <label><input type="checkbox" id="voice">語音</label>
+  </div>
+  <div class="seg" id="tabs"><button data-p="play" class="on">練習桌</button><button data-p="video">看錄影</button><button data-p="share">記錄對局</button></div>
+</header>
+<main>
+  <section class="page on" id="p-play">
+    <div class="card row">
+      <label>提示 <select id="hintMode"><option value="live">一直顯示</option><option value="after">我打完才說</option><option value="off">不要，打完整盤再檢討</option></select></label>
+      <label>對手 <select id="foe"><option value="ai">強（和提示同一個網路，不試打）</option><option value="heur">普通</option></select></label>
+      <label>速度 <select id="speed"><option value="650">慢</option><option value="320">普通</option><option value="60">快</option></select></label>
+      <label><input type="checkbox" id="auto">讓 AI 幫我打</label>
+      <button id="newGame" class="sm">重新開始</button>
+    </div>
+    <div class="play">
+      <div class="felt"><div class="tbl" id="board"></div><div class="hand" id="hand"></div><div class="acts" id="acts"></div></div>
+      <div class="card adv" id="hint" aria-live="polite"></div>
+    </div>
+    <div id="pReview"></div>
+  </section>
+  <section class="page" id="p-video">
+    <div class="vid">
+      <div>
+        <div class="card drop" id="drop"><p><b>打開一段錄影</b>，播到要你決定的時候，旁邊會說該打哪張。播完還有每一手的檢討。</p><label class="btnlike">選錄影檔<input type="file" id="file" accept="video/*,.mov,.mp4,.webm"></label><p class="mut sm">用 iPad 的螢幕錄影錄下牌局就可以。檔案只在這台裝置上讀，不會上傳。</p></div>
+        <div id="vwrap" hidden><video id="vid" controls playsinline muted></video>
+          <div class="row" style="margin-top:8px"><label><input type="checkbox" id="vpause">輪到我決定時先暫停</label><label>播放速度 <select id="vrate"><option>1</option><option>2</option><option>4</option></select> 倍</label><button id="vfast" class="sm">快速看完整段，直接檢討</button><label class="btnlike" style="padding:5px 14px;font-size:14px">換一段<input type="file" id="file2" accept="video/*,.mov,.mp4,.webm" hidden></label></div>
+        </div>
+        <div class="stat"><span class="dot" id="vdot"></span><span id="vstat">還沒開始</span></div>
+      </div>
+      <div class="card adv" id="vhint" aria-live="polite"><p class="mut">建議會出現在這裡。</p></div>
+    </div>
+    <div id="vReview"></div>
+  </section>
+  <section class="page" id="p-share">
+    <div class="card">
+      <h2>記錄對局，打完一盤馬上檢討</h2>
+      <p>按「開始」分享整個螢幕，再回去打牌。這裡會安靜地把整盤記下來，<b>一盤結束就列出每一手的檢討</b>：你打了什麼、AI 會打什麼、差多少。打牌途中不會給提示，因為同桌是真人，邊打邊看答案對他們不公平，帳號也有風險。</p>
+      <div class="row"><button id="sStart" class="pri">開始</button><button id="sStop" disabled>停止</button><label>畫面方向 <select id="rot"><option value="auto">自動</option><option value="0">不轉</option><option value="1">順時針轉 90°</option><option value="3">逆時針轉 90°</option><option value="2">轉 180°</option></select></label></div>
+      <div class="stat"><span class="dot" id="sdot"></span><span id="sstat">還沒開始</span></div>
+      <canvas id="pv" width="480" height="360"></canvas><video id="shareV" playsinline muted></video>
+    </div>
+    <div id="sReview"></div>
+  </section>
+  <details class="card" id="help"><summary>說明、規則和目前的限制</summary><div id="helpBody"></div></details>
+</main>
+<div class="mask" id="mask"><div class="box" id="box" role="dialog" aria-modal="true"></div></div>
+<div id="toast" role="status"></div>
+<script>
+/*CODE*/
+</script>
+</body>
+</html>
