@@ -186,7 +186,7 @@ def score(c, melds, win, sd, seat, rnd, fl=0, flags=()):
             if ak >= 3: it[{3: '三暗刻', 4: '四暗刻', 5: '五暗刻'}[ak]] = {3: 2, 4: 5, 5: 8}[ak]
             if trips and suits: it['碰碰胡'] = 4
             if len(melds) == 5 and all(y != 4 for y, _ in melds): it['半求人' if sd else '全求人'] = 1 if sd else 2
-            if only and kind in ('單吊', '中洞', '邊張'): it[kind] = 1
+            if only and kind in ('單吊', '中洞', '邊張') and '全求人' not in it and '半求人' not in it: it[kind] = 1  # 官網：全求人、半求人不計單釣
             if seqs and not honor and pair < 27 and not fl and not sd and kind == '兩面':
                 r = win % 9; bad = False
                 for lo, w in ((0, 2), (7, 6)):

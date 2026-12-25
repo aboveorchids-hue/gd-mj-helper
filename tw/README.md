@@ -24,10 +24,11 @@ AI 只看你看得到的牌。訓練分兩段：先整盤自我對打；再從�
 
 ## 規則
 
-照神來也遊戲內的說明截圖。截圖沒寫清楚、照最合理的解讀做的地方（未確認）：
+照神來也遊戲內的說明截圖，並和官網的[台數表](https://www.gamesofa.com/mj/?op=rule_guide&topic=k)核對過（全求人、半求人不另計單吊，就是照官網寫的）。兩邊都沒寫清楚、照最合理的解讀做的地方（未確認）：
 
-- 四暗刻、五暗刻不再另外算門清。
-- 全求人、半求人可以再加單吊 1 台；有暗槓就不算全求人、半求人。
+- 四暗刻、五暗刻不再另外算門清（官方「八仙過海」的例子就是這樣算；網路上有玩家說四暗刻會加門清）。
+- 五暗刻可以再加碰碰胡 4 台（官方沒寫不計；網路上有玩家說不加）。
+- 五組裡有暗槓就不算全求人、半求人。
 - 4566 聽 3、6 不算平胡。
 - 天胡、地胡不再另外算門清、自摸、聽牌。
 - 宣告聽牌以後不能明槓；摸到的牌可以暗槓而且聽的牌不變時才槓。
@@ -53,7 +54,7 @@ AI 只看你看得到的牌。訓練分兩段：先整盤自我對打；再從�
 
 ```
 python3 build.py                                   # 由 src/、reader/、engine/ 組成 index.html
-bash engine/build_wasm.sh engine/ai.wasm           # 需要 clang 和 wasm-ld
+bash engine/build_wasm.sh                          # 需要 clang 和 wasm-ld
 clang -O2 -shared -fPIC -march=native -o /tmp/libtest.so engine/lib_test.c -lm
 cd engine/test && python3 test_core.py /tmp/libtest.so   # 算台：截圖例子、錄影結算、和另一份獨立寫的算法隨機對照
 node test/ai_test.js engine/ai.wasm engine/net.json arena 60 replay 40   # 網頁版 AI：對打、牌譜重建後建議要一模一樣

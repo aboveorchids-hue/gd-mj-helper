@@ -212,7 +212,7 @@ static int scoreHand(const ScIn *in0, ScOut *out) {
   // ---- 拆法 ----
   if (x.bAk >= 5) addT(out, T_AK5, 8); else if (x.bAk == 4) addT(out, T_AK4, 5); else if (x.bAk == 3) addT(out, T_AK3, 2);
   if (x.bPph) addT(out, T_PPH, 4); if (x.bPing) addT(out, T_PINGHU, 2);
-  if (nm == 5 && !ak) { if (in.sd) addT(out, T_BQR, 1); else addT(out, T_QQR, 2); }
+  if (nm == 5 && !ak) { if (in.sd) addT(out, T_BQR, 1); else addT(out, T_QQR, 2); x.bWait = 0; } // 官網台數表：全求人、半求人「不計單釣」
   if (x.bWait == 1) addT(out, T_DANDIAO, 1); else if (x.bWait == 2) addT(out, T_ZHONGDONG, 1); else if (x.bWait == 3) addT(out, T_BIAN, 1);
   return out->tai;
 }
