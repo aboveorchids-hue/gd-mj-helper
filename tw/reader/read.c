@@ -80,15 +80,17 @@ int EX(left)(void) { float a, b, c; int l = digit(462, &a), r = digit(481, &b), 
 // ---- 找遊戲視窗：用固定不動的點和範本比對 ----
 #define FW 400
 static u8 FR[FW * FW * 3]; static float PT[1200][5]; static int npt; u8 *EX(fr)(void) { return FR; } float *EX(pts)(void) { return &PT[0][0]; } void EX(npts)(int n) { npt = n; }
+// 相關係數。幾乎同一個顏色的地方（網頁的白底）不算：變化太小，浮點誤差會算出大於 1 的假分數。顏色先減 128 再累加，誤差才小
+static float corr(float sx, float sxx, float st, float stt, float sxt, int n) { float a = sxx - sx * sx / n, b = stt - st * st / n; return a < 36.0f * n || b <= 0 ? -1 : (sxt - sx * st / n) / sqrt_(a * b); }
 static float scoreAt(int fw, int fh, float s, float x0, float y0, int step) { // 三色一起的正規化相關
   float sx = 0, sxx = 0, st = 0, stt = 0, sxt = 0; int n = 0; for (int i = 0; i < npt; i += step) { float X = x0 + PT[i][0] * s - .5f, Y = y0 + PT[i][1] * s - .5f; if (X < 0 || Y < 0 || X >= fw - 1 || Y >= fh - 1) { if (X < -1.5f || Y < -1.5f || X > fw + .5f || Y > fh + .5f) continue; X = X < 0 ? 0 : X >= fw - 1 ? fw - 1.01f : X; Y = Y < 0 ? 0 : Y >= fh - 1 ? fh - 1.01f : Y; } int a = (int)X, b = (int)Y; float fx = X - a, fy = Y - b; const u8 *p = FR + (b * fw + a) * 3, *q = p + fw * 3;
-    for (int c = 0; c < 3; c++) { float v = (p[c] * (1 - fx) + p[c + 3] * fx) * (1 - fy) + (q[c] * (1 - fx) + q[c + 3] * fx) * fy, t = PT[i][2 + c]; sx += v; sxx += v * v; st += t; stt += t * t; sxt += v * t; } n++; }
-  if (n * step < npt * 9 / 10) return -1; n *= 3; float d = (sxx - sx * sx / n) * (stt - st * st / n); return d <= 0 ? -1 : (sxt - sx * st / n) / sqrt_(d); }
+    for (int c = 0; c < 3; c++) { float v = (p[c] * (1 - fx) + p[c + 3] * fx) * (1 - fy) + (q[c] * (1 - fx) + q[c + 3] * fx) * fy - 128, t = PT[i][2 + c]; sx += v; sxx += v * v; st += t; stt += t * t; sxt += v * t; } n++; }
+  return n * step < npt * 9 / 10 ? -1 : corr(sx, sxx, st, stt, sxt, n * 3); }
 // 先用三十幾個點、取最近的一格很快看一眼，差太多的位置就不細算（整個畫面找一次快好幾倍）
 #define NQ 48
 static float QT[NQ][5]; static int nq; static void quick(float s) { nq = 0; int k = npt / 36 > 0 ? npt / 36 : 1; for (int i = k / 2; i < npt && nq < NQ; i += k, nq++) { QT[nq][0] = PT[i][0] * s; QT[nq][1] = PT[i][1] * s; for (int c = 2; c < 5; c++) QT[nq][c] = PT[i][c]; } }
-static float glance(int fw, int fh, float x0, float y0) { float sx = 0, sxx = 0, st = 0, stt = 0, sxt = 0; for (int i = 0; i < nq; i++) { int a = (int)(x0 + QT[i][0] + 8) - 8, b = (int)(y0 + QT[i][1] + 8) - 8; a = a < 0 ? 0 : a >= fw ? fw - 1 : a; b = b < 0 ? 0 : b >= fh ? fh - 1 : b; const u8 *p = FR + (b * fw + a) * 3; for (int c = 0; c < 3; c++) { float v = p[c], t = QT[i][2 + c]; sx += v; sxx += v * v; st += t; stt += t * t; sxt += v * t; } }
-  int n = nq * 3; float d = (sxx - sx * sx / n) * (stt - st * st / n); return d <= 0 ? -1 : (sxt - sx * st / n) / sqrt_(d); }
+static float glance(int fw, int fh, float x0, float y0) { float sx = 0, sxx = 0, st = 0, stt = 0, sxt = 0; for (int i = 0; i < nq; i++) { int a = (int)(x0 + QT[i][0] + 8) - 8, b = (int)(y0 + QT[i][1] + 8) - 8; a = a < 0 ? 0 : a >= fw ? fw - 1 : a; b = b < 0 ? 0 : b >= fh ? fh - 1 : b; const u8 *p = FR + (b * fw + a) * 3; for (int c = 0; c < 3; c++) { float v = p[c] - 128, t = QT[i][2 + c]; sx += v; sxx += v * v; st += t; stt += t * t; sxt += v * t; } }
+  return corr(sx, sxx, st, stt, sxt, nq * 3); }
 // FR 是整個畫面縮小後的 fw×fh；回傳分數，FO[0..2]＝比例（視窗 1 格＝畫面幾格）、左上角
 float EX(find)(int fw, int fh, float smin, float smax) {
   float top[12][4]; int nt = 0; for (int i = 0; i < 12; i++) top[i][3] = -2;
@@ -96,4 +98,4 @@ float EX(find)(int fw, int fh, float smin, float smax) {
   float best = -1; for (int k = 0; k < 12; k++) if (top[k][3] > .2f) { float s = top[k][0], x = top[k][1], y = top[k][2], v = scoreAt(fw, fh, s, x, y, 1), ds = .02f * s, dx = 1.5f; for (int it = 0; it < 60 && dx > .02f; it++) { int im = 0; static const signed char D[8][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {1, -1, -1}, {-1, 1, 1}}; for (int d = 0; d < 8; d++) { float s1 = s + D[d][0] * ds, x1 = x + D[d][1] * dx - (D[d][0] ? D[d][0] * ds * (d < 6 ? W / 2 : 0) : 0), y1 = y + D[d][2] * dx - (D[d][0] ? D[d][0] * ds * (d < 6 ? H / 2 : 0) : 0); if (d >= 6) { x1 = x; y1 = y; } float w = scoreAt(fw, fh, s1, x1, y1, 1); if (w > v) { v = w; s = s1; x = x1; y = y1; im = 1; } } if (!im) { ds *= .5f; dx *= .5f; } } if (v > best) { best = v; FO[0] = s; FO[1] = x; FO[2] = y; } }
   return best; }
 // 目前 IM 和固定點的相似度（判斷是不是在牌桌上）
-float EX(tableScore)(void) { float sx = 0, sxx = 0, st = 0, stt = 0, sxt = 0; int n = 0; for (int i = 0; i < npt; i++) { const u8 *p = IM + ((int)PT[i][1] * W + (int)PT[i][0]) * 4; for (int c = 0; c < 3; c++) { float v = p[c], t = PT[i][2 + c]; sx += v; sxx += v * v; st += t; stt += t * t; sxt += v * t; n++; } } float d = (sxx - sx * sx / n) * (stt - st * st / n); return d <= 0 ? -1 : (sxt - sx * st / n) / sqrt_(d); }
+float EX(tableScore)(void) { float sx = 0, sxx = 0, st = 0, stt = 0, sxt = 0; int n = 0; for (int i = 0; i < npt; i++) { const u8 *p = IM + ((int)PT[i][1] * W + (int)PT[i][0]) * 4; for (int c = 0; c < 3; c++) { float v = p[c] - 128, t = PT[i][2 + c]; sx += v; sxx += v * v; st += t; stt += t * t; sxt += v * t; n++; } } return corr(sx, sxx, st, stt, sxt, n); }
