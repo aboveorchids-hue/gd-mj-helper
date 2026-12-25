@@ -155,21 +155,22 @@ let RDP = null; const readerReady = () => RDP || (RDP = new Reader().init(RPACK)
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d', { willReadFrequently: true }); };
 class Watch {
   constructor(el, o) { this.el = el; this.o = o; this.cx = mk(960, 720); this.sm = mk(600, 600); this.reset(); }
-  reset(keep) { if (!keep) { this.geo = this.old = this.q = null; this.rot = 0; if (RDP) RDP.then(r => r.fresh()); } this.T = new Tracker(); this.src = new Source(); this.last = -1; this.bad = 0; this.tryAt = this.nearAt = this.alAt = this.readAt = -9; this.rev = new Map(); this.nread = 0; this.D = null; }
+  reset(keep) { if (!keep) { this.geo = this.old = this.q = null; this.rot = this.top = this.topAt = 0; if (RDP) RDP.then(r => r.fresh()); } this.T = new Tracker(); this.src = new Source(); this.last = -1; this.bad = 0; this.tryAt = this.nearAt = this.alAt = -9; this.rev = new Map(); this.nread = 0; this.D = null; }
   turnCtx(c, rot, vw, vh) { if (rot === 1) { c.translate(vh, 0); c.rotate(Math.PI / 2); } else if (rot === 3) { c.translate(0, vw); c.rotate(-Math.PI / 2); } else if (rot === 2) { c.translate(vw, vh); c.rotate(Math.PI); } }
   // 在畫面的某個方向找遊戲視窗。s：只找這個大小的（很快）
   look(rd, rot, s) { const el = this.el, vw = el.videoWidth, vh = el.videoHeight, [W, H] = rot & 1 ? [vh, vw] : [vw, vh], k = Math.min(1, 600 / Math.max(W, H)), w = Math.round(W * k), h = Math.round(H * k), c = this.sm; c.canvas.width = w; c.canvas.height = h; c.imageSmoothingQuality = 'high'; c.setTransform(k, 0, 0, k, 0, 0); this.turnCtx(c, rot, vw, vh); c.drawImage(el, 0, 0, vw, vh); const f = rd.find(c.getImageData(0, 0, w, h).data, w, h, s && s * k); return { score: f.score, rot, s: f.s / k, x: f.x / k, y: f.y / k }; }
   // 整個畫面找，分享畫面可能是橫的，四個方向都試。很花時間：一次只找一個方向，還沒找完 this.q 會留著
   locate(rd) { const R = this.o.rot(), q = this.q || (this.q = { list: R === 'auto' ? [...new Set([this.rot, 0, 1, 3, 2])] : [+R], best: null }), f = this.look(rd, q.list.shift()); if (!q.best || f.score > q.best.score) q.best = f; if (f.score <= .85 && q.list.length) return null; this.q = null; return q.best.score >= .74 ? q.best : null; }
   grab() { const c = this.cx, g = this.geo, el = this.el; c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, 960, 720); c.imageSmoothingQuality = 'high'; c.setTransform(1 / g.s, 0, 0, 1 / g.s, -g.x / g.s, -g.y / g.s); this.turnCtx(c, g.rot, el.videoWidth, el.videoHeight); c.drawImage(el, 0, 0, el.videoWidth, el.videoHeight); c.setTransform(1, 0, 0, 1, 0, 0); return c.getImageData(0, 0, 960, 720).data; }
-  // 找到的位置常差幾格，差 4 格就會讀錯：用原尺寸再對準。g.v 是這個位置最近最好的相似度（每秒減 .03），要比它更像才換，被選單、特效蓋住一部分時才不會帶歪
-  align(rd, d) { const g = this.geo, r = rd.refine(d); if (r.score < Math.max(.6, g.v + .01)) return false; g.x += r.x * g.s; g.y += r.y * g.s; g.s *= r.s; g.v = r.score; return true; }
+  // 找到的位置常差幾格，差 4 格就會讀錯：用原尺寸再對準，之後定時再看一次（視窗可能被移動）。this.top 是最近對得最好時有多像（每秒減 .002）；
+  // 不到那個程度＝被選單、特效蓋住一部分，這時算出來的位置會歪，除了剛找到的那一次都不採用
+  align(rd, d, now, first) { const g = this.geo, r = rd.refine(d), top = this.top - .002 * Math.min(60, now - this.topAt); this.top = Math.max(r.score, top); this.topAt = now; if (r.score < Math.max(.6, first ? 0 : top - .015, r.now + .002)) return false; g.x += r.x * g.s; g.y += r.y * g.s; g.s *= r.s; return true; }
   frame(rd, t) { const el = this.el; if (!el.videoWidth) return; const now = performance.now() / 1000;
     if (!this.geo) { const o = this.old, end = () => performance.now() / 1000; let g = null; // 牌桌剛才還在：先在畫面上找同樣大小的，切走再回來馬上就接得上；整個畫面找的話，找完要休息兩倍的時間，網頁才不會卡住
       if (o && now >= this.nearAt) { g = this.look(rd, o.rot, o.s); if (g.score < .74) g = null; this.nearAt = now + 3 * (end() - now) + .1; } if (!g && now >= this.tryAt) { const a = end(); g = this.locate(rd); const b = end(); this.tryAt = b + Math.max(2 * (b - a), this.q ? 0 : this.nread ? .8 : .25); }
       if (!g) { if (!this.q || this.nread) this.o.stat('no', '找不到牌桌（大廳、結算畫面時是正常的）'); this.T.feed({ ok: false }, t); this.check(); return; } this.geo = this.old = g; this.rot = g.rot; this.q = null; }
-    const g = this.geo; let d = this.grab(); if (g.v === undefined) { g.v = -1; if (this.align(rd, d)) d = this.grab(); } let S = rd.read(d); g.v = Math.max(S.table, g.v - .03 * Math.min(1, now - this.readAt)); this.readAt = now;
-    if (now >= this.alAt) { this.alAt = now + (S.table < .92 ? .5 : 2); if (this.align(rd, d)) S = rd.read(this.grab()); }
+    let d = this.grab(); if (!this.geo.fit) { if (this.align(rd, d, now, true)) d = this.grab(); this.geo.fit = 1; this.alAt = now + .5; } let S = rd.read(d);
+    if (now >= this.alAt) { this.alAt = now + (S.table < .92 ? .5 : 2); if (this.align(rd, d, now)) S = rd.read(this.grab()); }
     this.S = S; this.nread++; if (!S.ok) { if (++this.bad >= 10) { this.geo = null; this.bad = 0; } } else this.bad = 0; const news = this.T.feed(S, t), h = this.T.h; this.src.feed(S, h, t); if (S.ok) { const m = `剩 ${S.left >= 0 ? S.left : '？'} 張`, n = h ? h.dec.length : 0; this.o.stat('ok', this.o.say(this.src, n, m)); } else this.o.stat('no', S.open ? '四家的牌都攤開了，等下一盤…' : '等牌局畫面…');
     if (news.some(e => e.k === 'back')) this.o.onBack(); this.check(); }
   // 還沒過去的那個決定（之後只多了「被問的那張進了牌河」也算）
