@@ -3,7 +3,7 @@ const ACTN = ['pass', 'disc', 'tsumo', 'ak', 'addk', 'chi', 'pon', 'mk', 'ron'];
 const TAIN = ['莊家', '連莊', '聽牌', '自摸', '門清', '門清自摸', '圈風', '門風', '三元牌', '花牌', '花槓', '配牌花胡', '八仙過海', '七搶一', '天胡', '地胡', '人胡', '地聽', '大四喜', '小四喜', '大三元', '小三元', '字一色', '清一色', '湊一色', '五暗刻', '四暗刻', '三暗刻', '碰碰胡', '平胡', '全求人', '半求人', '中洞', '邊張', '單吊', '搶槓', '槓上開花', '海底撈月'];
 class AI {
   // 真正的差 ≈ A×網路估的差＋B×試打的差；試打和網路的差距的變異數 ≈ T0＋T1×網路估的差（都由 train/search_eval.py 的對照量出來）
-  static A = .4; static B = .6; static T0 = .003; static T1 = .085;
+  static A = .25; static B = .75; static T0 = .0015; static T1 = .081;
   async init(wasm, nets, tta) {
     const b64 = s => { if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(s, 'base64')); const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
     const m = await WebAssembly.instantiate(typeof wasm === 'string' ? b64(wasm) : wasm, {}), x = this.x = m.instance.exports; x.init(); this.buf = x.memory.buffer; this.io = new Int32Array(this.buf, x.io(), 4096); this.fo = new Float32Array(this.buf, x.fo(), 8192);

@@ -7,10 +7,11 @@ class Reader {
     const m = await WebAssembly.instantiate(TW.b64(pk.wasm), { env: {} }); const x = this.x = m.instance.exports; const mem = () => x.memory.buffer; this.mem = mem;
     const q = new Int16Array(TW.b64(pk.w).buffer), w = new Float32Array(mem(), x.wts(), q.length); let k = 0; for (const [n, s] of pk.blocks) for (let i = 0; i < n; i++, k++) w[k] = q[k] * s;
     new Float32Array(mem(), x.quads(), pk.q.length).set(pk.q); this.id = {}; pk.names.forEach((n, i) => this.id[n] = i); this.q = pk.q; this.names = pk.names;
-    const p = new Int16Array(TW.b64(pk.pts).buffer), n = p.length / 5, P = new Float32Array(mem(), x.pts(), n * 5); for (let i = 0; i < n; i++) { P[5 * i] = p[5 * i] / 4; P[5 * i + 1] = p[5 * i + 1] / 4; for (let c = 2; c < 5; c++) P[5 * i + c] = p[5 * i + c]; } x.npts(n); this.pt = p; this.fits = []; this.nr = 0; this.lut = null; this.cal = null;
+    const p = new Int16Array(TW.b64(pk.pts).buffer), n = p.length / 5, P = new Float32Array(mem(), x.pts(), n * 5); for (let i = 0; i < n; i++) { P[5 * i] = p[5 * i] / 4; P[5 * i + 1] = p[5 * i + 1] / 4; for (let c = 2; c < 5; c++) P[5 * i + c] = p[5 * i + c]; } x.npts(n); this.pt = p;
     let o = 0; this.tp = {}; const T = new Uint8Array(mem(), x.tpl(), 8000); for (const k in pk.tpl) { const a = pk.tpl[k], [h, w] = a[a.length - 1]; this.tp[k] = { w, h, off: [] }; for (let i = 0; i < a.length - 1; i++) { T.set(TW.b64(a[i]), o); x.tplInit(o, w * h); this.tp[k].off.push(o); o += w * h; } }
     this.dig = (pk.dig || []).map(b => { const t = Float32Array.from(TW.b64(b)), m = t.reduce((a, v) => a + v, 0) / t.length; let q = 0; for (let i = 0; i < t.length; i++) { t[i] -= m; q += t[i] * t[i]; } return t.map(v => v / Math.sqrt(q)); });
-    x.reset(); return this; }
+    return this.fresh(); }
+  fresh() { this.fits = []; this.nr = 0; this.lut = this.cal = null; this.x.reset(); return this; } // 換一個畫面來源時重來
   // 整個畫面（RGBA）→ 找遊戲視窗。回傳 {score,s,x,y}（s：視窗 1 格＝畫面幾個像素）
   find(d, w, h) { const x = this.x, k = Math.min(1, 300 / Math.max(w, h)), fw = Math.round(w * k), fh = Math.round(h * k), F = new Uint8Array(this.mem(), x.fr(), fw * fh * 3), sx = w / fw, sy = h / fh; let o = 0;
     for (let j = 0; j < fh; j++) { const y0 = Math.floor(j * sy), y1 = Math.max(y0 + 1, Math.floor((j + 1) * sy)); for (let i = 0; i < fw; i++) { const x0 = Math.floor(i * sx), x1 = Math.max(x0 + 1, Math.floor((i + 1) * sx)); let r = 0, g = 0, b = 0, n = 0; for (let y = y0; y < y1; y++) for (let z = x0, p = (y * w + x0) * 4; z < x1; z++, p += 4) { r += d[p]; g += d[p + 1]; b += d[p + 2]; n++; } F[o++] = r / n; F[o++] = g / n; F[o++] = b / n; } }
