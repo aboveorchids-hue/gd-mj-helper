@@ -124,10 +124,10 @@ details.card{margin:0;padding:6px 14px}summary{cursor:pointer;color:var(--acc);f
   <section class="page" id="p-share">
     <div class="card">
       <div class="intro"><h2>看牌局回顧，邊播邊提示</h2>
-      <p>按「開始」分享整個螢幕，再到神來也播牌局回顧（遊戲視窗至少佔螢幕寬的一半）。輪到你決定的時候，這裡會說該打哪張；播完還有每一手的檢討。</p>
-      <p><b>正在打的牌桌不會給提示</b>，只安靜記錄，一盤結束就列出每一手的檢討，因為同桌是真人。它看左上角有沒有「代打」鈕、有沒有倒數圈來分辨。</p>
-      <p class="mut sm">看自己的錄影也可以：播放時不提示，在你的倒數圈還在跑的時候按暫停，最多等 8 秒就有那一手的建議。</p></div>
-      <div class="row bar0"><button id="sStart" class="pri">開始</button><button id="sStop" disabled>停止</button><div class="stat"><span class="dot" id="sdot"></span><span id="sstat">還沒開始</span></div><label id="rotL">畫面方向 <select id="rot"><option value="auto">自動</option><option value="0">不轉</option><option value="1">順時針轉 90°</option><option value="3">逆時針轉 90°</option><option value="2">轉 180°</option></select></label></div>
+      <p>按「看回顧」分享整個螢幕，再到神來也播牌局回顧（遊戲視窗至少佔螢幕寬的一半）。輪到你決定的時候，這裡會說該打哪張；播完還有每一手的檢討。播自己錄的影片也一樣。</p>
+      <p><b>正在跟人打的時候按「正在打」</b>：途中不提示，打完一盤才列出每一手的檢討。</p>
+      <p class="mut sm">回顧和正在打的畫面可能長得一樣，它分不出來，所以要你選。跟人打的時候請不要按「看回顧」：對同桌的人不公平，帳號也可能有風險。</p></div>
+      <div class="row bar0"><button id="sStart" class="pri">看回顧</button><button id="sRec">正在打</button><button id="sStop" disabled>停止</button><div class="stat"><span class="dot" id="sdot"></span><span id="sstat">還沒開始</span></div><label id="rotL">畫面方向 <select id="rot"><option value="auto">自動</option><option value="0">不轉</option><option value="1">順時針轉 90°</option><option value="3">逆時針轉 90°</option><option value="2">轉 180°</option></select></label></div>
       <video id="shareV" playsinline muted></video>
     </div>
     <div class="card adv" id="shint" aria-live="polite" hidden></div>

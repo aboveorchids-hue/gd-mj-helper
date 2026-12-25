@@ -1,7 +1,7 @@
 // 把一張張讀到的牌局狀態，串成完整牌譜（誰打了什麼、誰吃碰、我每次要決定時的手牌）
 // 座位：0 我、1 下家、2 對家、3 上家
 class Tracker {
-  constructor(o = {}) { this.o = o; this.hands = []; this.h = null; this.gone = 0; this.now = 0; this.nBack = 0; this.mAt = -1; }
+  constructor(o = {}) { this.o = o; this.hands = []; this.h = null; this.gone = 0; this.now = 0; this.nBack = 0; this.mAt = this.up = -1; }
   static blank(S) { return { wind: -1, windV: [0, 0, 0, 0], round: 0, roundV: [0, 0, 0, 0], dealer: -1, dealerV: [0, 0, 0, 0], streak: 0, streakV: 0, streakN: Array(10).fill(0), ev: [], disp: [[], [], [], []], meld: [[], [], [], []], fl: [0, 0, 0, 0], ting: [0, 0, 0, 0], left: -1, dec: [], partial: false, t0: 0, t1: 0, ended: false, hand: null, drawn: -1, first: null, seen: new Set() }; }
   static tmp() { return { grow: [null, null, null, null], fix: [{}, {}, {}, {}], meld: [null, null, null, null], meldN: [0, 0, 0, 0], mfix: [{}, {}, {}, {}], fl: ['', '', '', ''], ting: [0, 0, 0, 0], tingAt: [0, 0, 0, 0], hand: '', big: null, left: -1, leftN: 0, turnKey: '', claimKey: '', kong: [{}, {}, {}, {}], prev: null }; }
   start(S, t) { this.h = Tracker.blank(); this.h.t0 = t; this.nNew = 0; this.c = Tracker.tmp(); const n = S.riv.reduce((a, r) => a + r.length, 0) + S.meld.reduce((a, r) => a + r.length, 0); this.h.partial = n > 1; this.hands.push(this.h); this.sub = this.h.partial ? 3 : 0; }
@@ -11,7 +11,11 @@ class Tracker {
   lost(S, w, t) { const h = this.h, n = S.riv.reduce((a, r) => a + r.length, 0); let odd = 0; S.riv.forEach((r, p) => r.forEach((x, i) => { const y = h.disp[p][i]; if (y && x.t >= 0 && x.p > .5 && x.t !== y.t) odd++; }));
     const back = h.left >= 0 && S.left > h.left && (S.left < 45 || n > 2 || h.seen.has(S.hand.join())) || S.meld.some((m, p) => m.length < h.meld[p].length) && S.riv.some((r, p) => r.length > h.disp[p].length) && this.match(S) >= 0, // 後半：吃碰變少、被叫走的牌又回到牌河（只倒回一點點，剩餘張數沒變）
       far = h.ended && n > 0 && S.left >= 0 && S.hand.length === 16 - 3 * S.nm && S.hand.every(x => x >= 0) && !this.resume(S); // 一盤剛開始的樣子交給 isNew
-    if (S.left < 0 && odd < 3) return this.nBack > 0; if (!back && odd < 3 && !far) { this.nBack = 0; this.mAt = -1; return false; } this.nBack += w; const m = this.match(S); if (m >= 0) this.mAt = m; if (this.nBack < 4) return true;
+    if (S.left < 0 && odd < 3) return this.nBack > 0;
+    // 剩餘張數變多，可是吃碰沒有變少、牌河也只少了剛被叫走的牌：不是倒帶，是之前把剩幾張讀得太小（例如聽牌特效蓋住一半，34 讀成 31）。第一張先當沒讀到，連續兩張一樣就改回來
+    const more = S.meld.reduce((a, m, p) => a + m.length - h.meld[p].length, 0);
+    if (h.left >= 0 && S.left > h.left && !h.ended && odd < 3 && S.meld.every((m, p) => m.length >= h.meld[p].length) && S.riv.reduce((a, r, p) => a + Math.max(0, h.disp[p].length - r.length), 0) <= more) { this.nBack = 0; this.mAt = -1; if (this.up === S.left) { h.left = S.left; this.up = -1; } else { this.up = S.left; S.left = -1; } return false; } this.up = -1;
+    if (!back && odd < 3 && !far) { this.nBack = 0; this.mAt = -1; return false; } this.nBack += w; const m = this.match(S); if (m >= 0) this.mAt = m; if (this.nBack < 4) return true;
     const at = this.mAt; if (at >= 0) { this.nBack = 0; this.mAt = -1; h.left = S.left; if (at < h.ev.length || h.ended) this.back(at); return false; }
     if (this.nBack < 12) return true; this.nBack = 0; if (!h.ended) { h.ended = true; h.t1 = t; } this.start(S, t); return false; }
   // 牌譜走到第幾件事時，四家的牌河和吃碰跟畫面一模一樣（取最後面的；沒有就 -1）
@@ -51,8 +55,8 @@ class Tracker {
     // 新的吃碰、新打出的牌：先收集，再照輪流的順序放進牌譜
     const NM = [], ND = [];
     for (let p = 0; p < 4; p++) { const M = S.meld[p], n = h.meld[p].length; const sig = m => m.k + m.t + (m.k === 'chi' ? 'c' + m.c : ''); let ok = true; for (let i = 0; i < n && i < M.length; i++) if (M[i].k !== '?' && sig(M[i]) !== sig(h.meld[p][i]) && !(M[i].t === h.meld[p][i].t && M[i].k !== 'chi' && h.meld[p][i].k !== 'chi')) { ok = false; const f = c.mfix[p], s = sig(M[i]); if (f.i === i && f.s === s) { if ((f.n += w) >= 6 && M[i].p > .8) this.fixMeld(p, i, M[i]); } else c.mfix[p] = { i, s, n: w }; }
-      if (ok && M.length > n && M[n].k !== '?') { const m = M[n], s = sig(m); const go = c.meld[p] === s; c.meldN[p] = go ? c.meldN[p] + w : 1; c.meld[p] = s; if (go && (this.fits(p, m) || c.meldN[p] >= 14) && (m.k === 'ak' || m.p > .6)) NM.push({ p, m }); } else c.meld[p] = null;
-      for (let i = 0; i < n && i < M.length; i++) { const o = h.meld[p][i], K = c.kong[p]; if (M[i].k === 'mk' && o.k === 'pon' && M[i].t === o.t) { if ((K[i] = (K[i] || 0) + w) >= 3) { o.k = 'mk'; const e = this.add({ k: 'addk', p, t: o.t }), E = h.ev; let j = E.length - 2; while (j >= 0 && !(E[j].k === 'd' && E[j].p === p) && t - E[j].at < 3) j--; if (j >= 0 && E[j].k === 'd' && E[j].p === p && !E[j].call && t - E[j].at < 3) { E.pop(); E.splice(j, 0, e); for (const D of h.dec) if (D.at > j) D.at++; } } } else if (K[i]) K[i] = 0; } }
+      if (ok && M.length > n && M[n].k !== '?') { const m = M[n], s = sig(m); const go = c.meld[p] === s; c.meldN[p] = go ? c.meldN[p] + w : 1; c.meld[p] = s; if (go && (this.fits(p, m) || c.meldN[p] >= 14) && (m.k === 'ak' || m.p > .6) && (m.k !== 'mk' || c.meldN[p] >= 4)) NM.push({ p, m }); } else c.meld[p] = null; // 碰的動畫途中偶爾有一兩張像明槓，所以明槓要連續看到約 0.75 秒才記
+      for (let i = 0; i < n && i < M.length; i++) { const o = h.meld[p][i], K = c.kong[p]; if (M[i].k === 'mk' && o.k === 'pon' && M[i].t === o.t) { if ((K[i] = (K[i] || 0) + w) >= 3) { o.k = 'mk'; const e = this.add({ k: 'addk', p, t: o.t }), E = h.ev; let j = E.length - 2; while (j >= 0 && !(E[j].k === 'd' && E[j].p === p) && t - E[j].at < 3) j--; if (j >= 0 && E[j].k === 'd' && E[j].p === p && !E[j].call && t - E[j].at < 3) { E.pop(); E.splice(j, 0, e); for (const D of h.dec) if (D.at > j) D.at++; } } } else if (M[i].k === 'pon' && o.k === 'mk' && M[i].t === o.t && M[i].p > .8) { if ((K[i] = Math.min(0, K[i] || 0) - w) <= -8) { K[i] = 0; this.unkong(p, i); } } else if (K[i]) K[i] = 0; } }
     for (let p = 0; p < 4; p++) { const r = S.riv[p].map(x => x.p > .5 ? x.t : -1), D = h.disp[p]; let mis = 0;
       for (let i = 0; i < Math.min(r.length, D.length); i++) if (r[i] >= 0 && r[i] !== D[i].t) { mis++; const f = c.fix[p], k = i + ':' + r[i]; f[k] = (f[k] || 0) + w; if (f[k] >= 6) { D[i].t = r[i]; D[i].fixed = 1; c.fix[p] = {}; this.news.push({ k: 'fix' }); mis--; } }
       // 他新的吃碰還沒記進去（從牌局中間開始看時）：那之後打的牌等一下再記，先後才不會反
@@ -65,12 +69,15 @@ class Tracker {
       // 標記比那張牌進牌河早約 0.3 秒：要算在標記出現之後的那張；等太久還沒有才算最後一張
       let e = null; for (let i = h.ev.length - 1; i >= 0 && !e; i--) if (h.ev[i].k === 'd' && h.ev[i].p === p) e = h.ev[i]; if (e && e.at < c.tingAt[p] - .1 && t - c.tingAt[p] < 2) continue; h.ting[p] = 1; if (e) e.ting = 1; this.news.push({ k: 'ting', p }); }
     this.mine(S, t); return this.news; }
-  fixMeld(p, i, m) { const o = this.h.meld[p][i]; Object.assign(o, m); let k = 0; for (const e of this.h.ev) if ((e.k === 'chi' || e.k === 'pon' || e.k === 'ak') && e.p === p) { if (k === i) { e.k = m.k; e.t = m.t; if (m.k === 'chi') e.c = m.c; } k++; } this.c.mfix[p] = {}; this.news.push({ k: 'fix' }); }
+  // p 的第 i 組吃碰槓是牌譜裡的哪一件事
+  evOf(p, i) { return this.h.ev.filter(e => e.p === p && ['chi', 'pon', 'mk', 'ak'].includes(e.k))[i]; }
+  fixMeld(p, i, m) { Object.assign(this.h.meld[p][i], m); const e = this.evOf(p, i); if (e) { e.k = m.k; e.t = m.t; if (m.k === 'chi') e.c = m.c; } this.c.mfix[p] = {}; this.news.push({ k: 'fix' }); }
+  unkong(p, i) { const h = this.h, o = h.meld[p][i], e = this.evOf(p, i); o.k = 'pon'; if (e && e.k === 'mk') e.k = 'pon'; else { const j = h.ev.findIndex(x => x.k === 'addk' && x.p === p && x.t === o.t); if (j >= 0) { h.ev.splice(j, 1); for (const D of h.dec) if (D.at > j) D.at--; } } this.news.push({ k: 'fix' }); }
   resume(S) { const h = this.h; if (h.left >= 0 && S.left >= 0 && S.left > h.left) return false; let ok = 0; for (let p = 0; p < 4; p++) { const r = S.riv[p]; if (r.length + 2 < h.disp[p].length) return false; for (let i = 0; i < Math.min(r.length, h.disp[p].length); i++) if (r[i].t >= 0) { if (r[i].t !== h.disp[p][i].t) return false; ok++; } } return ok >= 1 || h.ev.length < 6; }
   // 我的手牌與需要我決定的時刻
   mine(S, t) { const h = this.h, c = this.c, nm = S.nm; if (nm !== h.meld[0].length) { c.hand = ''; return; } const good = S.hand.length === 16 - 3 * nm && S.hand.every(x => x >= 0) && S.handP > .6; const key = good ? S.hand.join() + '|' + S.drawn : ''; const st = good && key === c.hand; c.hand = key; if (st) { h.hand = S.hand.slice(); h.drawn = S.drawn; h.handAt = t; h.seen.add(S.hand.join()); if (!h.first) { h.first = S.hand.slice(); const o = c.prev; if (o && o.first && o.first.length === 16 && o.first.slice().sort().join() === h.first.slice().sort().join()) { this.hands.splice(this.hands.indexOf(o), 1); this.news.push({ k: 'drop', h: o }); } c.prev = null; } }
     const L = h.ev.filter(e => e.k !== 'f').pop();
-    if (st && S.drawn >= 0 && S.cur === 0 && (!L || L.p !== 0 || L.k !== 'd')) { const after = !!(L && L.p === 0 && (L.k === 'chi' || L.k === 'pon')), k = h.ev.length + ':' + key + (S.bar ? Object.keys(S.btn).filter(x => S.btn[x]).join('+') : ''); if (k !== c.turnKey) { c.turnKey = k; const D = { k: 'turn', at: h.ev.length, hand: S.hand.concat(S.drawn), drawn: after ? -1 : S.drawn, last: S.drawn, left: S.left >= 0 ? S.left : h.left, btn: S.bar ? { ...S.btn } : null, t }; this.push(D); } }
+    if (st && S.drawn >= 0 && S.cur === 0 && (!L || L.p !== 0 || L.k !== 'd')) { const after = !!(L && L.p === 0 && (L.k === 'chi' || L.k === 'pon')), k = h.ev.length + ':' + key + (S.bar ? Object.keys(S.btn).filter(x => S.btn[x]).join('+') : ''); if (k !== c.turnKey) { c.turnKey = k; const D = { k: 'turn', at: h.ev.length, hand: S.hand.concat(S.drawn), drawn: after ? -1 : S.drawn, last: S.drawn, left: S.left >= 0 ? S.left : h.left, btn: S.bar ? { ...S.btn } : null, t }; if (S.left < 0) { const x = Tracker.expDec(h, D); if (x <= h.left && h.left - x <= 3) D.left = x; } this.push(D); } }
     else if (S.bar && S.drawn < 0 && S.nbtn && h.hand) { const p = S.big.findIndex((x, i) => i && x >= 0); if (p > 0) { const T = S.big[p], k = h.ev.filter(e => e.k !== 'f').length + ':' + p + ':' + T + ':' + Object.keys(S.btn).filter(x => S.btn[x]).join('+'); if (k === c.claimPre && k !== c.claimKey) { c.claimKey = k; const D = { k: 'claim', at: h.ev.length, hand: h.hand.slice(), from: p, tile: T, left: S.left >= 0 ? S.left : h.left, btn: { ...S.btn }, t }; this.push(D); } c.claimPre = k; } } }
   push(D) { const a = this.h.dec, z = a[a.length - 1]; const n = this.h.ev.filter((e, i) => i < D.at && e.k !== 'f').length; D.n = n; if (z && z.k === D.k && (D.k === 'turn' ? z.hand.join() === D.hand.join() : z.n === n && z.tile === D.tile)) { D.t = z.t; a[a.length - 1] = D; } else a.push(D); this.news.push({ k: 'dec', d: D }); }
   // 依規則推算應該剩幾張（用來檢查牌譜有沒有漏）。起手 64 張可摸；補花 1 張；槓多保留 1 張、再補 1 張
@@ -78,7 +85,9 @@ class Tracker {
   // 某個決定當下應該剩幾張
   static expDec(h, D) { if (D.k === 'turn') { const L = h.ev.slice(0, D.at).filter(e => e.k !== 'f').pop(); return Tracker.expLeft(h, D.at, !(L && L.p === 0 && L.k !== 'd')); } const L = h.ev.slice(0, D.at).filter(e => e.k !== 'f').pop(), seen = L && L.k === 'd' && L.p === D.from && L.t === D.tile; const cont = L && L.p === D.from && L.k !== 'd'; return Tracker.expLeft(h, D.at, !seen && !cont); }
 }
-// 分享來的畫面是哪一種，每一盤各自判斷：
+// 分享來的畫面是哪一種。replay＝true（使用者按「看回顧」）：一律當回顧，因為回顧的畫面可能和正在打的一模一樣，從畫面分不出來；
+// 只有看到配桌畫面（等人入桌，回顧不會有）才改當正在打的牌桌（table），使用者說「這是回顧」就改回來。
+// replay＝false（按「正在打」），每一盤各自判斷：
 //   live   正在打的牌桌：左上角有「代打」鈕，或有會動的倒數圈（看過一次，這一盤就一直算）
 //   replay 牌局回顧：這一盤從頭到現在兩樣都沒看過
 //   pause  播放中的影片停在我要決定的時候：我的倒數圈停住不動（真的牌桌每 0.25 秒就少一截），而且久到就算是真的牌桌、只是畫面卡住，那一手的 6 秒也一定跑完了
@@ -86,13 +95,14 @@ class Tracker {
 //   wait   還看不出來
 // h.live：true 正在打的、false 牌局回顧、undefined 還不知道
 class Source {
-  constructor() { this.h = null; this.t = 0; this.state = 'wait'; this.left = 0; }
-  feed(S, h, t) { const dt = Math.max(0, Math.min(.5, t - this.t)); this.t = t; if (h !== this.h) { this.h = h; this.sign = this.bare = this.free = this.turns = this.still = 0; this.cur = this.at = -1; this.arc = this.top = 0; } if (!S.ok || !h || h.ended) { this.still = 0; return this.state = 'wait'; }
+  constructor(replay) { this.replay = !!replay; this.table = false; this.q = 0; this.h = null; this.t = 0; this.state = 'wait'; this.left = 0; }
+  feed(S, h, t) { const dt = Math.max(0, Math.min(.5, t - this.t)); this.t = t; if (S.queue) { if (++this.q === 2) this.table = true; } else if (S.ok) this.q = 0; if (h !== this.h) { this.h = h; this.sign = this.bare = this.free = this.turns = this.still = 0; this.cur = this.at = -1; this.arc = this.top = 0; } if (!S.ok || !h || h.ended) { this.still = 0; return this.state = 'wait'; }
+    if (this.replay && !this.table) { h.live = false; return this.state = 'replay'; }
     const p = S.ring.findIndex(a => a > 0), a = p < 0 ? 0 : S.ring[p], seen = S.hand.length > 0 && S.hand.every(x => x >= 0); // 手牌讀得到＝發完牌了，畫面也沒被蓋住
     if (p >= 0 && p === this.at && Math.abs(a - this.arc) < .025) this.still += dt; else { this.still = 0; this.top = p === this.at && a < this.arc ? this.top : a; this.at = p; this.arc = a; }
     const run = p >= 0 && this.top - a >= .06; // 倒數圈真的在走，不是畫面上固定的圖案
     if (S.auto || run) { this.sign++; this.bare = this.free = this.turns = 0; } else if (seen) { this.free += dt; if (S.bare) this.bare += dt; if (S.cur >= 0 && S.cur !== this.cur) { if (this.cur >= 0) this.turns++; this.cur = S.cur; } }
-    if (this.sign > 1) h.live = true; else if (this.bare >= 2 || (this.free >= 10 && this.turns > 3)) h.live = false;
+    if (this.table || this.sign > 1) h.live = true; else if (this.bare >= 2 || (this.free >= 10 && this.turns > 3)) h.live = false;
     this.left = Math.max(3, a * 6 + .5) - this.still; return this.state = h.live === false ? 'replay' : p === 0 && this.left <= 0 ? 'pause' : p === 0 && this.still >= 1.5 ? 'hold' : p > 0 && this.still >= 3 ? 'other' : h.live ? 'live' : 'wait'; }
 }
 if (typeof module !== 'undefined') module.exports = { Tracker, Source };

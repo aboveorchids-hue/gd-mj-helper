@@ -2,6 +2,9 @@
 const TW = {}; // 共用的小工具
 TW.b64 = s => { if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(s, 'base64')); const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
 TW.imp = { env: new Proxy({}, { get: (t, k) => (...a) => Math[k.replace(/f$/, '')](...a) }) };
+// 認字用的樣板：左上角「代打」鈕、配桌畫面的「離開配桌」鈕
+const WORDS = { auto: ['eeeeeededeeeeceeeeeeeeee7cd6e9ceeb8ebaaaaceea4dd2c97ed85c555139ed27ec2aa8e7215dda3ded507661247de95deea2dec448aa49deed727eea2deee58fe77efd7228eea2deee58feb4dccb74eeea2deee58fed397ae95eeea2deee58fee822cc58ed845eeeebbeeeecaecaceeaacee', 21, 58, 11],
+  queue: ['00000000000000000000000000011000000001100001229321864102677527775146667456662000119543319abba7b6a206c79c5d77d149dda589ae500012ca9982868889ebc906d9ac5daae226bb72000a501899ca996197c9df97b406d89c5d78d17cddd8121b502d76667b819b9acbdbd806c6763878e17798899ccf602e98888c9157c867b8c516a3ddbd83d17977a9c733102bbbbbbb719cdbc9a7c406a2896b42d1793379c410002566a75542a9a9b9dae717a5ddbe94d178aa8ac411229abbecbaa5aaaacaa7b317a1a74b22d178448ac405812484b59951a315c8cddc27a4b23b5bb14aaab6bc9c72ba52b414a631034110011231200225300110002565101101411001', 44, 436, 520] };
 class Reader {
   async init(pk) {
     const m = await WebAssembly.instantiate(TW.b64(pk.wasm), { env: {} }); const x = this.x = m.instance.exports; const mem = () => x.memory.buffer; this.mem = mem;
@@ -40,7 +43,9 @@ class Reader {
     // 按鈕：顏色鮮豔＝可以按（吃、碰綠色，聽藍色，胡紅橘色），灰色＝不能按
     S.btn = {}; let nb = 0, ng = 0; for (const [k, cx, cy] of [['chi', 241, 560], ['pon', 361, 560], ['kong', 480, 560], ['ting', 599, 560], ['hu', 797, 560]]) { const m = this.mean(cx - 44, cy - 8, cx - 32, cy + 9), hi = Math.max(m[0], m[1], m[2]), lo = Math.min(m[0], m[1], m[2]), lit = hi > 150 && hi - lo > 105; S.btn[k] = lit; if (lit) nb++; else if (hi - lo < 42 && m[0] > 40) ng++; } S.bar = nb + ng >= 4; if (!S.bar) for (const k in S.btn) S.btn[k] = false; S.nbtn = S.bar ? nb : 0;
     // 正在打的牌桌才有的記號：左上角「代打」鈕（認字）、輪到誰誰就有的倒數圈。bare：鈕的位置是空的，看得到遊戲那條深紅底色（不是被別的深色視窗蓋住）
-    { const [a, b, c] = this.tone(50, 9, 110, 36); S.auto = a > .45 && this.word() > .6; S.bare = b > .9 && c > 10; S.ring = [[125.5, 486], [910.5, 243], [736, 60], [48, 233]].map((p, j) => { const a = this.ring(p[0], p[1]); return j && a > .98 ? 0 : a; }); }
+    { const [a, b, c] = this.tone(50, 9, 110, 36); S.auto = a > .45 && this.word(WORDS.auto) > .6; S.bare = b > .9 && c > 10; S.ring = [[125.5, 486], [910.5, 243], [736, 60], [48, 233]].map((p, j) => { const a = this.ring(p[0], p[1]); return j && a > .98 ? 0 : a; }); }
+    // 配桌畫面（等人入桌）：中間下面有綠色的「離開配桌」鈕
+    S.queue = [413, 530].every(X => { const m = this.mean(X, 526, X + 16, 541); return m[1] > 130 && m[1] > m[0] + 80 && m[1] > m[2] + 80; }) && this.word(WORDS.queue) > .6;
     // 牌河
     S.riv = [[], [], [], []]; const cap = [40, 30, 30, 30]; for (let p = 0; p < 4; p++) { const r = S.riv[p]; let miss = 0; for (let k = 0; k < cap[p]; k++) { const n = 'R' + p + '_' + k; if (!(n in this.id)) break; const [c, pr] = this.slot(n); if (c < 34) { r.push({ t: c, p: pr }); miss = 0; } else { r.push({ t: -1, p: pr, c }); if (++miss >= 2) break; } } while (r.length && r[r.length - 1].t < 0) r.pop(); }
     // 放大的牌（剛打出、或正在問我要不要叫）
@@ -87,9 +92,9 @@ class Reader {
     let best = .6, b = 1; this.dig.forEach((t, k) => { for (let y = 1; y <= 5; y++) for (let z = 8; z <= 14; z++) { let m = 0, q = 0, c = 0; for (let j = 0, i = 0; j < 18; j++) for (let e = 0; e < 12; e++, i++) { const v = g[(y + j) * 36 + z + e]; m += v; q += v * v; c += v * t[i]; } const r = c / Math.sqrt(q - m * m / 216 + 1); if (r > best) { best = r; b = k + 1; } } }); return b; }
   // 一塊區域裡「亮而且沒有顏色」和「很暗」各佔多少；暗的地方有多紅（紅減綠）
   tone(x0, y0, x1, y1) { const D = new Uint8Array(this.mem(), this.x.im(), 960 * 720 * 4); let a = 0, b = 0, c = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const o = (y * 960 + x) * 4, l = D[o] + D[o + 1] + D[o + 2]; if (l > 495 && Math.max(D[o], D[o + 1], D[o + 2]) - Math.min(D[o], D[o + 1], D[o + 2]) < 45) a++; else if (l < 285) { b++; c += D[o] - D[o + 1]; } } const n = (x1 - x0) * (y1 - y0); return [a / n, b / n, c / b || 0]; }
-  // 「代打」兩個字有多像（相關係數；樣板 21×11 格，每格 0–15）。位置差 1.5 格就認不出來，所以左右上下各試 2 格，取最像的
-  word() { const D = new Uint8Array(this.mem(), this.x.im(), 960 * 720 * 4), b = [...'eeeeeededeeeeceeeeeeeeee7cd6e9ceeb8ebaaaaceea4dd2c97ed85c555139ed27ec2aa8e7215dda3ded507661247de95deea2dec448aa49deed727eea2deee58fe77efd7228eea2deee58feb4dccb74eeea2deee58fed397ae95eeea2deee58fee822cc58ed845eeeebbeeeecaecaceeaacee'].map(x => parseInt(x, 16)), B = b.reduce((p, q) => p + q, 0) / b.length, r = Math.sqrt(b.reduce((p, q) => p + (q - B) ** 2, 0)); let best = 0;
-    for (let e = -2; e <= 2; e++) for (let f = -2; f <= 2; f++) { let n = 0, m = 0, q = 0, c = 0; for (let y = 11 + e; y < 33 + e; y += 2) for (let x = 58 + f; x < 100 + f; x += 2) { let v = 0; for (const o of [0, 4, 3840, 3844]) { const i = (y * 960 + x) * 4 + o; v += D[i] + D[i + 1] + D[i + 2]; } m += v; q += v * v; c += v * (b[n++] - B); } best = Math.max(best, c / r / Math.sqrt(q - m * m / n + 1)); } return best; }
+  // 固定位置的字有多像（相關係數）。w：[樣板（每 2 格一點，每點 0–15）, 一列幾點, 左, 上]。位置差 1.5 格就認不出來，所以左右上下各試 2 格，取最像的
+  word([t, k, X, Y]) { const D = new Uint8Array(this.mem(), this.x.im(), 960 * 720 * 4), b = [...t].map(x => parseInt(x, 16)), B = b.reduce((p, q) => p + q, 0) / b.length, r = Math.sqrt(b.reduce((p, q) => p + (q - B) ** 2, 0)), h = 2 * b.length / k; let best = 0;
+    for (let e = -2; e <= 2; e++) for (let f = -2; f <= 2; f++) { let n = 0, m = 0, q = 0, c = 0; for (let y = Y + e; y < Y + h + e; y += 2) for (let x = X + f; x < X + 2 * k + f; x += 2) { let v = 0; for (const o of [0, 4, 3840, 3844]) { const i = (y * 960 + x) * 4 + o; v += D[i] + D[i + 1] + D[i + 2]; } m += v; q += v * v; c += v * (b[n++] - B); } best = Math.max(best, c / r / Math.sqrt(q - m * m / n + 1)); } return best; }
   // 倒數圈還剩幾成（0＝沒有）：從 12 點鐘往逆時針是連續的綠弧，另一邊是空的
   ring(cx, cy) { const D = new Uint8Array(this.mem(), this.x.im(), 960 * 720 * 4), K = 96, z = new Uint8Array(K); let tot = 0; for (let i = 0; i < K; i++) { const a = i * Math.PI / 48; let g = 0; for (const r of [40, 42.5, 45]) { const X = Math.max(0, Math.min(959, Math.round(cx + r * Math.sin(a)))), Y = Math.max(0, Math.min(719, Math.round(cy - r * Math.cos(a)))), o = (Y * 960 + X) * 4; if (D[o + 1] > 185 && D[o + 2] < 110 && D[o + 1] - D[o] > 25 && D[o + 1] - D[o + 2] > 110) g++; } tot += z[i] = g > 1 ? 1 : 0; }
     let best = 0, n = 0, on = 0; for (let k = 1, s = 0; k <= K; k++) { s += z[K - k]; const v = 2 * s - k - 3 * (tot - s); if (v > best) { best = v; n = k; on = s; } } return n >= 4 && on >= .75 * n && tot - on <= 6 ? n / K : 0; }
@@ -100,4 +105,4 @@ class Reader {
     if (t.every(x => x >= 0)) { const pr = Math.min(z[0][1], z[1][1], z[2][1]); if (t[0] === t[1] && t[1] === t[2]) return { k: 'pon', t: t[0], p: pr, raw: t }; const s = [...t].sort((a, b) => a - b); if (s[2] < 27 && s[1] === s[0] + 1 && s[2] === s[0] + 2 && Math.floor(s[0] / 9) === Math.floor(s[2] / 9)) return { k: 'chi', t: s[0], c: t[1], p: pr, raw: t }; }
     return t.some(x => x >= 0) ? { k: '?', t: -1 } : null; }
 }
-if (typeof module !== 'undefined') module.exports = { Reader, TW };
+if (typeof module !== 'undefined') module.exports = { Reader, TW, WORDS };
