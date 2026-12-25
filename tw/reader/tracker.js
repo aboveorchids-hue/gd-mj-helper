@@ -2,7 +2,7 @@
 // 座位：0 我、1 下家、2 對家、3 上家
 class Tracker {
   constructor(o = {}) { this.o = o; this.hands = []; this.h = null; this.gone = 0; this.now = 0; }
-  static blank(S) { return { wind: -1, windV: [0, 0, 0, 0], round: 0, roundV: [0, 0, 0, 0], dealer: -1, dealerV: [0, 0, 0, 0], streak: 0, streakV: 0, ev: [], disp: [[], [], [], []], meld: [[], [], [], []], fl: [0, 0, 0, 0], ting: [0, 0, 0, 0], left: -1, dec: [], partial: false, t0: 0, t1: 0, ended: false, hand: null, drawn: -1, first: null }; }
+  static blank(S) { return { wind: -1, windV: [0, 0, 0, 0], round: 0, roundV: [0, 0, 0, 0], dealer: -1, dealerV: [0, 0, 0, 0], streak: 0, streakV: 0, streakN: Array(10).fill(0), ev: [], disp: [[], [], [], []], meld: [[], [], [], []], fl: [0, 0, 0, 0], ting: [0, 0, 0, 0], left: -1, dec: [], partial: false, t0: 0, t1: 0, ended: false, hand: null, drawn: -1, first: null }; }
   start(S, t) { this.h = Tracker.blank(); this.h.t0 = t; this.nNew = 0; this.c = { grow: [null, null, null, null], fix: [{}, {}, {}, {}], meld: [null, null, null, null], meldN: [0, 0, 0, 0], mfix: [{}, {}, {}, {}], fl: ['', '', '', ''], ting: [0, 0, 0, 0], hand: '', big: null, left: -1, turnKey: '', claimKey: '', kong: [{}, {}, {}, {}] }; const n = S.riv.reduce((a, r) => a + r.length, 0) + S.meld.reduce((a, r) => a + r.length, 0); this.h.partial = n > 1; this.hands.push(this.h); this.sub = this.h.partial ? 3 : 0; }
   // 新的一盤：牌河都空、剩很多張，而目前這盤已經打過好幾張
   isNew(S) { const h = this.h, n = S.riv.reduce((a, r) => a + r.length, 0), m = S.meld.reduce((a, r) => a + r.length, 0), d = h.ev.filter(e => e.k === 'd').length; const ok = S.left >= 45 && n <= 2 && !m && d > n && S.left > h.left; this.nNew = ok ? (this.nNew || 0) + 1 : 0; return this.nNew >= 4; }
@@ -24,7 +24,7 @@ class Tracker {
     if (!this.h) this.start(S, t); else if (this.isNew(S)) { if (!this.h.ended) { this.h.ended = true; this.h.t1 = t; } this.start(S, t); }
     const h = this.h, c = this.c; if (h.ended) { if (!this.resume(S)) return this.news; h.ended = false; } this.gone = 0;
     // 風、莊、連莊：投票
-    const vote = (V, i, k) => { if (i < 0) return h[k]; V[i]++; let b = 0; for (let j = 1; j < 4; j++) if (V[j] > V[b]) b = j; return b; }; h.wind = vote(h.windV, S.wind, 'wind'); h.round = vote(h.roundV, S.round, 'round'); h.dealer = vote(h.dealerV, S.dealer, 'dealer'); if (S.dealer >= 0 && S.dealer === h.dealer) { h.streakV += S.streak ? 1 : -1; h.streakV = Math.max(-20, Math.min(20, h.streakV)); if (!h.streakSet) h.streak = h.streakV > 0 ? 1 : 0; }
+    const vote = (V, i, k) => { if (i < 0) return h[k]; V[i]++; let b = 0; for (let j = 1; j < 4; j++) if (V[j] > V[b]) b = j; return b; }; h.wind = vote(h.windV, S.wind, 'wind'); h.round = vote(h.roundV, S.round, 'round'); h.dealer = vote(h.dealerV, S.dealer, 'dealer'); if (S.dealer >= 0 && S.dealer === h.dealer) { h.streakV += S.streak ? 1 : -1; h.streakV = Math.max(-20, Math.min(20, h.streakV)); if (S.streak) h.streakN[S.streak]++; if (!h.streakSet) h.streak = h.streakV > 0 ? h.streakN.indexOf(Math.max(...h.streakN)) : 0; }
     if (S.left >= 0) { if (S.left === c.left && (h.left < 0 || S.left <= h.left)) h.left = S.left; c.left = S.left; }
     const nb = S.big.filter(x => x >= 0).length; if (nb === 1) { const p = S.big.findIndex(x => x >= 0); c.big = { p, t: S.big[p], at: t }; }
     // 花
