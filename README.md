@@ -4,6 +4,8 @@
 
 網頁：開啟 GitHub Pages 後是 `https://aboveorchids-hue.github.io/gd-mj-helper/`
 
+另一個小助手：台灣麻將（神來也 16 張）在 [`tw/`](tw/)，網頁是 `https://aboveorchids-hue.github.io/gd-mj-helper/tw/`
+
 ## 檔案
 
 - `index.html`：整個小助手（單一檔案，直接開就能用）

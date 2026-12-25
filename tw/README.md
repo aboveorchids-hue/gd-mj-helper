@@ -12,7 +12,15 @@
 
 ## AI
 
-@@AI@@
+決定一手分兩步：
+
+1. **網路估價**：把牌局換成牌理算好的特徵（離胡幾步、哪些牌有用、每張還剩幾張、各家打過和碰過什麼、放槍線索……），交給自己和自己打練出來的小型網路，估出每個選擇最後自摸、胡、放槍、被自摸、別人互胡、流局的機率和台數，換成平均輸贏。
+2. **試打**：照網路對「誰聽牌、聽什麼」的估計，補出幾百副對手可能拿的牌，前 4 名選擇各用同樣的牌實際打一圈，再和網路估價合併。放槍的機會用算的，不靠運氣。
+
+AI 只看你看得到的牌。訓練分兩段：先整盤自我對打；再從同一個局面把幾個選擇各打一圈（分岔），只學「選擇之間差多少」。
+
+@@NUM@@
+
 
 ## 規則
 
@@ -37,8 +45,8 @@
 - `index.html`：整個小助手（由 `build.py` 組成）
 - `src/`：頁面版型 `shell.html`、介面 `ui.js`、AI 的包裝 `ai.js`、說明文字 `help.js`
 - `reader/`：讀牌 `read.c`（WebAssembly）、`reader.js`，拼成牌譜 `tracker.js`，辨認用的權重 `reader.json`
-- `engine/`：規則與算台 `core.h`、牌局流程 `game.h`、特徵 `feat.h`、規則型對手 `heur.h`、神經網路 `nn.h`（訓練）、`netw.h`（網頁）、自我對打 `env.c`、訓練 `train.c`、網頁介面 `web.c`；成品 `ai.wasm`、`net.json`、`best.npz`
-- `train/`：訓練 `train.py`、對打 `vs.py`、壓成網頁用的檔案 `pack.py`
+- `engine/`：規則與算台 `core.h`、牌局流程 `game.h`、特徵 `feat.h`、規則型對手 `heur.h`、神經網路 `nn.h`（訓練）、`netw.h`（網頁）、補對手的牌 `belief.h`、自我對打與試打 `env.c`、訓練 `train.c`、網頁介面 `web.c`；成品 `ai.wasm`、`net.json`、`best.npz`
+- `train/`：從頭訓練 `train.py`、分岔訓練 `refine.py`、把小網路放大接著練 `grow.py`；檢查：對打 `vs.py`、試打有沒有用 `search_eval.py`、估價準不準 `calib.py`、選錯的損失 `regret.py`；壓成網頁用的檔案 `pack.py`
 - `test/`、`engine/test/`：測試
 
 ## 重新組建與測試
@@ -51,4 +59,4 @@ cd engine/test && python3 test_core.py /tmp/libtest.so   # 算台：截圖例子
 node test/ai_test.js engine/ai.wasm engine/net.json arena 60 replay 40   # 網頁版 AI：對打、牌譜重建後建議要一模一樣
 ```
 
-訓練需要有 AMX 的 x86 機器：`bash engine/build.sh engine/libtw.so`，再 `python train/train.py 存檔資料夾`。
+訓練需要有 AMX 的 x86 機器：`bash engine/build.sh engine/libtw.so`，再 `python train/train.py 存檔資料夾`，之後用 `python train/refine.py 新資料夾 --init 存檔.npz` 接著練。

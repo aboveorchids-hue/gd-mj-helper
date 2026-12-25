@@ -2,7 +2,8 @@
 const ACTN = ['pass', 'disc', 'tsumo', 'ak', 'addk', 'chi', 'pon', 'mk', 'ron'];
 const TAIN = ['莊家', '連莊', '聽牌', '自摸', '門清', '門清自摸', '圈風', '門風', '三元牌', '花牌', '花槓', '配牌花胡', '八仙過海', '七搶一', '天胡', '地胡', '人胡', '地聽', '大四喜', '小四喜', '大三元', '小三元', '字一色', '清一色', '湊一色', '五暗刻', '四暗刻', '三暗刻', '碰碰胡', '平胡', '全求人', '半求人', '中洞', '邊張', '單吊', '搶槓', '槓上開花', '海底撈月'];
 class AI {
-  static WT = .8; static TAU2 = .03; // 試打結果的最大權重、網路估價誤差的平方（由大量對照量出來的）
+  // 真正的差 ≈ A×網路估的差＋B×試打的差；試打和網路的差距的變異數 ≈ T0＋T1×網路估的差（都由 train/search_eval.py 的對照量出來）
+  static A = .4; static B = .6; static T0 = .003; static T1 = .085;
   async init(wasm, nets, tta) {
     const b64 = s => { if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(s, 'base64')); const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
     const m = await WebAssembly.instantiate(typeof wasm === 'string' ? b64(wasm) : wasm, {}), x = this.x = m.instance.exports; x.init(); this.buf = x.memory.buffer; this.io = new Int32Array(this.buf, x.io(), 4096); this.fo = new Float32Array(this.buf, x.fo(), 8192);
@@ -24,9 +25,9 @@ class AI {
   deepRun(m, n, seed) { this.x.nets(this.nn, 1); this.x.srun(n, seed >>> 0); this.x.nets(this.nn, this.tta || 1); const f = this.fo.subarray(7000, 7000 + 10 * m), L = []; for (let i = 0; i < m; i++) { const q = f.subarray(i * 10); L.push({ a: ACTN[q[0]], t: q[1], ting: !!q[2], n: q[4], s: q[5], sd: q[7], sd2: q[8] }); } return L; }
   // 一次做完：最多 n 次或 ms 毫秒
   deep(claim, k, n, ms, seed) { const m = this.deepBegin(claim, k); if (!m) return null; const t0 = performance.now(); let L, c = 0; do { L = this.deepRun(m, 16, seed + c); c++; } while (c * 16 < n && performance.now() - t0 < ms); return L; }
-  // 把試打結果（可以是好幾份）併進建議 r：試打次數愈多、愈穩定，權重愈大
+  // 把試打結果（可以是好幾份）併進建議 r：試打愈不穩定，就愈靠向網路估的差
   static mix(r, Ls) { Ls = Ls.filter(Boolean); if (!Ls.length) return r; const find = z => r.opts.find(o => o.a === z.a && (o.a !== 'disc' && o.a !== 'chi' && o.a !== 'ak' && o.a !== 'addk' || o.t === z.t) && !!o.ting === z.ting), base = find(Ls[0][0]); if (!base) return r; const e0 = base.ev, done = [base];
-    Ls[0].forEach((z, i) => { if (!i) return; const o = find(z); if (!o) return; let n = 0, s = 0, s2 = 0; for (const L of Ls) if (L[i]) { n += L[i].n; s += L[i].sd; s2 += L[i].sd2; } if (n < 8) return; const m = s / n, se2 = Math.max(1e-6, (s2 / n - m * m) / n), w = AI.WT * AI.TAU2 / (AI.TAU2 + se2); o.net = o.ev; o.ev = e0 + (1 - w) * (o.ev - e0) + w * m; o.rolls = n; done.push(o); });
+    Ls[0].forEach((z, i) => { if (!i) return; const o = find(z); if (!o) return; let n = 0, s = 0, s2 = 0; for (const L of Ls) if (L[i]) { n += L[i].n; s += L[i].sd; s2 += L[i].sd2; } if (n < 8) return; const m = s / n, p = o.ev - e0, se2 = Math.max(1e-6, (s2 / n - m * m) / n), v = AI.T0 + AI.T1 * Math.abs(p), L = (m * v + p * se2) / (v + se2); o.net = o.ev; o.ev = e0 + AI.A * p + AI.B * L; o.rolls = n; done.push(o); });
     if (done.length > 1) { base.net = e0; base.rolls = done[1].rolls; let b = done[0]; for (const o of done) if (o.ev > b.ev) b = o; r.best = r.opts.indexOf(b); r.rolls = base.rolls; } return r; }
   dist(c, nm) { const I = this.io; for (let t = 0; t < 34; t++) I[2000 + t] = c[t]; return this.x.dist(nm); }
   // ---- 練習桌 ----

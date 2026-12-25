@@ -9,7 +9,7 @@ enum { C_ZIMO, C_HU, C_QIANG, C_BEIMO, C_OTHER, C_DRAW };
 typedef struct { u8 kind, p, opt; int row; } Ev; // kind 0 打牌 1 槓 2 不叫 3 叫牌後打牌 4 明槓
 typedef struct { int slot; float pr[6], m[4]; u8 greedy; } Smp;
 typedef struct { float loss, tai, call, ting; u8 on; } Style; // 對手風格：不怕放槍、愛做大牌、愛叫牌、愛宣告
-typedef struct { G g; Rate rt; int pol[4]; Style st[4]; Ev ev[32]; int nev; Act opt[4][8]; int nopt[4]; float ron[4]; u8 need[4]; Act dec[4]; Smp s[4][96]; int ns[4]; long job; u8 alive; int rollP, rollC; u8 br; int bp, bslot, bk; long bgen; float bpk, bt2; } Env; // bpk、bt2：這張馬上放槍的機率、放槍時平均幾台（網路估）
+typedef struct { G g; Rate rt; int pol[4]; Style st[4]; Ev ev[32]; int nev; Act opt[4][8]; int nopt[4]; float ron[4]; u8 need[4]; Act dec[4]; Smp s[4][96]; int ns[4]; long job; u8 alive; int rollP, rollC; u8 br; int bp, bslot, bk; long bgen; float bpk, bt2; int mn, wt0; float mq[6], mm[4]; } Env; // bpk、bt2：這張馬上放槍的機率、放槍時平均幾台（網路估）
 // 檢查 AI 還有多少進步空間用：把打到一半的局面存下來，再從那裡把看不到的牌重發很多次、每個選項各打到底
 typedef struct { G g; Rate rt; int p, nk, d; Act a[5]; float ev[5], rk[5], t2[5]; Belief b; int tg, cl; Act nx[5]; } Snap; // rk：這張馬上放槍的機率（網路估）、t2：放槍時平均幾台
 // 分岔：同一個局面，前幾名的選項用同一副牌各打一圈，到我下一次要打牌時用 AI 自己的估價收尾，當作學習目標（雜訊比整盤輸贏小幾十倍）
@@ -21,7 +21,8 @@ typedef struct {
   long hands, win, tsumo, deal, draw, turns, ting; double taiSum; long passRon, ronN;
   Snap *snap; int snapCap, snapN, snapT0, snapT1, snapCl; float snapP; const Snap *roll; int rollW, rollK, rollT, rollMode; // rollMode：0 看不到的牌全部隨機重發；1 照網路的估計補對手手牌、對手用規則型打；2 對手真正的手牌，只重洗牌山；3 同 1 但對手用網路打
  
-  int self, nMain, fixD, cv; Br *bq; int bqN, bqCap; float pB; int b0, bcap, bhead; long bpush, bdone; u8 *BN, *BP; short *BH; float *BQ, *BM; long *BG; // 分岔的樣本放在回放區後半（b0 起）
+  int self, nMain, fixD, cv, nd; // nd：分岔（或試打）回到我時，換幾張不同的摸牌來平均
+  Br *bq; int bqN, bqCap; float pB; int b0, bcap, bhead; long bpush, bdone; u8 *BN, *BP; short *BH; float *BQ, *BM; long *BG; // 分岔的樣本放在回放區後半（b0 起）
 } Shard;
 static const float RTAB[10] = {2, 2, 3, 2.5f, 2, 3, 2.5f, 3, 3, 2.5f}, KTAB[10] = {.15f, .15f, .15f, .15f, .15f, .1f, .1f, .1f, .1f, .1f};
 
@@ -36,11 +37,11 @@ static void redeal(G *g, int me, Rng *R) { u8 pool[144], fl[8]; int n = 0, nf = 
   for (int i = n - 1; i > 0; i--) { int j = rndi(R, i + 1); u8 x = pool[i]; pool[i] = pool[j]; pool[j] = x; } int k = 0; for (int o = 0; o < 4; o++) if (o != me) { Pl *q = &g->p[o]; int m = 0; for (int t = 0; t < 34; t++) m += q->c[t]; memset(q->c, 0, 34); while (m--) q->c[pool[k++]]++; }
   for (int i = 0; i < nf; i++) pool[n++] = fl[i]; int w = n - k; for (int i = w - 1; i > 0; i--) { int j = rndi(R, i + 1); u8 x = pool[k + i]; pool[k + i] = pool[k + j]; pool[k + j] = x; } for (int i = 0; i < w; i++) g->wall[g->wp + i] = pool[k + i]; }
 static int hitBy(const G *g, int me, int sk, int t) { for (int o = 0; o < 4; o++) if (o != me && o != sk) { const Pl *q = &g->p[o]; if (q->c[t] < 4 && (waitsP(q) >> t & 1)) return 1; } return 0; } // 有沒有人聽 t
-static void rollStart(Shard *S, Env *E) { long j = E->job; int K = S->rollK, W = S->rollW, k = j % K, wi = (j / K) % W; long si = j / ((long)W * K); const Snap *z = &S->roll[si]; E->g = z->g; E->rt = z->rt; int md = S->rollMode & 3; for (int p = 0; p < 4; p++) E->pol[p] = md == 1 && p != z->p ? -1 : 0; Rng q = {mix64(S->seed0 + si * 1000003L + wi)}; if (md == 1 || md == 3) { u8 un[34]; unseenOf(&E->g, z->p, un); int kk = k < z->nk ? k : 0; Act a0 = z->cl ? z->nx[kk] : z->a[kk]; for (int tr = 0; tr < 12; tr++) { fillHidden(&E->g, z->p, un, &z->b, &q); if (z->cl && hitBy(&E->g, z->p, z->g.lastF, z->g.lastD)) continue; if (a0.a != A_DISC || !hitBy(&E->g, z->p, -1, a0.t)) break; } } /* 馬上放槍的部分另外用網路估的機率算，這裡只打「沒放槍」的情形 */ else if (md == 2) { u8 *w = E->g.wall + E->g.wp; for (int i = E->g.wt - E->g.wp - 1; i > 0; i--) { int j2 = rndi(&q, i + 1); u8 x = w[i]; w[i] = w[j2]; w[j2] = x; } } else redeal(&E->g, z->p, &q); E->rollP = z->p; E->rollC = 0; int kk = k < z->nk ? k : 0; if (S->rollMode & 8) fixDraws(&E->g, z->cl ? nextP(z->g.lastF) : nextP(z->p)); if (!z->cl) { doSelf(&E->g, z->a[kk]); return; } Act d[4]; for (int p = 0; p < 4; p++) d[p] = p == z->p ? z->a[kk] : z->a[kk].a == A_PASS && p != z->g.lastF ? heurClaim(&E->g, p, E->rt, &S->C) : (Act){A_PASS, 0, 0}; doClaims(&E->g, d); if (z->nx[kk].a == A_DISC && E->g.phase == PH_TURN && E->g.cur == z->p) doSelf(&E->g, z->nx[kk]); }
+static void rollStart(Shard *S, Env *E) { long j = E->job; int K = S->rollK, W = S->rollW, k = j % K, wi = (j / K) % W; long si = j / ((long)W * K); const Snap *z = &S->roll[si]; E->g = z->g; E->rt = z->rt; int md = S->rollMode & 3; for (int p = 0; p < 4; p++) E->pol[p] = md == 1 && p != z->p ? -1 : 0; Rng q = {mix64(S->seed0 + si * 1000003L + wi)}; if (md == 1 || md == 3) { u8 un[34]; unseenOf(&E->g, z->p, un); int kk = k < z->nk ? k : 0; Act a0 = z->cl ? z->nx[kk] : z->a[kk]; for (int tr = 0; tr < 12; tr++) { fillHidden(&E->g, z->p, un, &z->b, &q); if (z->cl && hitBy(&E->g, z->p, z->g.lastF, z->g.lastD)) continue; if (a0.a != A_DISC || !hitBy(&E->g, z->p, -1, a0.t)) break; } } /* 馬上放槍的部分另外用網路估的機率算，這裡只打「沒放槍」的情形 */ else if (md == 2) { u8 *w = E->g.wall + E->g.wp; for (int i = E->g.wt - E->g.wp - 1; i > 0; i--) { int j2 = rndi(&q, i + 1); u8 x = w[i]; w[i] = w[j2]; w[j2] = x; } } else redeal(&E->g, z->p, &q); E->rollP = z->p; E->rollC = 0; int kk = k < z->nk ? k : 0; E->wt0 = E->g.wt; E->mn = 0; if (S->rollMode & 8) fixDraws(&E->g, z->cl ? nextP(z->g.lastF) : nextP(z->p)); if (!z->cl) { doSelf(&E->g, z->a[kk]); return; } Act d[4]; for (int p = 0; p < 4; p++) d[p] = p == z->p ? z->a[kk] : z->a[kk].a == A_PASS && p != z->g.lastF ? heurClaim(&E->g, p, E->rt, &S->C) : (Act){A_PASS, 0, 0}; doClaims(&E->g, d); if (z->nx[kk].a == A_DISC && E->g.phase == PH_TURN && E->g.cur == z->p) doSelf(&E->g, z->nx[kk]); }
 static void brPut(Shard *S, int t, int k, long gen, const float *q, const float *m) { if (t < 0 || S->BG[t] != gen) return; memcpy(S->BQ + ((size_t)t * KB + k) * 6, q, 24); memcpy(S->BM + ((size_t)t * KB + k) * 4, m, 16); if (--S->BP[t] == 0) { S->RF[S->b0 + t] = 2; S->bdone++; } }
 // 馬上放槍的部分用網路估的機率（很準）直接算進目標，不靠「剛好有人聽這張」的運氣；真的剛好放槍的那一個選項這次就不算（q[0]＝−1）
 static void brStart(Shard *S, Env *E) { for (;;) { E->nev = 0; if (!S->bqN) { E->alive = 0; return; } Br *b = &S->bq[--S->bqN]; if (S->cv && b->pk > 0 && hitBy(&b->g, b->p, -1, b->a.t)) { static const float bad[6] = {-1}; brPut(S, b->slot, b->k, b->gen, bad, bad); continue; }
-    E->alive = 1; E->g = b->g; E->rt = b->rt; memcpy(E->pol, b->pol, sizeof E->pol); memcpy(E->st, b->st, sizeof E->st); E->bp = b->p; E->bslot = b->slot; E->bk = b->k; E->bgen = b->gen; E->bpk = S->cv ? b->pk : 0; E->bt2 = b->t2; if (S->fixD) fixDraws(&E->g, b->kind ? nextP(E->g.lastF) : nextP(b->p)); if (b->kind == 0) doSelf(&E->g, b->a); else doClaims(&E->g, b->dec); return; } }
+    E->alive = 1; E->g = b->g; E->rt = b->rt; memcpy(E->pol, b->pol, sizeof E->pol); memcpy(E->st, b->st, sizeof E->st); E->bp = b->p; E->bslot = b->slot; E->bk = b->k; E->bgen = b->gen; E->bpk = S->cv ? b->pk : 0; E->bt2 = b->t2; E->wt0 = E->g.wt; E->mn = 0; if (S->fixD) fixDraws(&E->g, b->kind ? nextP(E->g.lastF) : nextP(b->p)); if (b->kind == 0) doSelf(&E->g, b->a); else doClaims(&E->g, b->dec); return; } }
 static void brDone(Shard *S, Env *E, const float *q0, const float *m0) { float q[6], m[4], p = E->bpk; for (int i = 0; i < 6; i++) q[i] = (1 - p) * q0[i]; for (int i = 0; i < 4; i++) m[i] = (1 - p) * m0[i]; q[C_QIANG] += p; m[C_QIANG] += p * E->bt2; brPut(S, E->bslot, E->bk, E->bgen, q, m); }
 static void startHand(Shard *S, Env *E) {
   if (E->br) { brStart(S, E); return; }
@@ -90,7 +91,9 @@ static void record(Shard *S, Env *E, int p, int row, int head, const float *pr, 
   int t = S->head; S->head = (S->head + 1) % S->cap; S->pushed++; S->RF[t] = 1; s->slot = t; S->RH[t] = head; putRow(S, E, p, row, t, X, Gv); }
 
 // 用網路輸出決定動作。outT：[列][34][20]、outV：[列][10]
+static void multiDecide(Shard *S, Env *E, const float *outT, const float *outV, const u8 *X);
 static void decide(Shard *S, Env *E, const float *outT, const float *outV, const u8 *X, const u8 *Gv) {
+  if (E->mn) { multiDecide(S, E, outT, outV, X); return; }
   G *g = &E->g; Rng *R = &S->R; int i = 0; float pr[6], val[4]; const float eps = E->br ? 0 : S->eps;
   if (g->phase == PH_TURN) {
     int p = g->cur; const Style *st = &E->st[p]; Act ca[80]; float q[80]; int hd[80], rw[80], nc = 0, row = E->ev[0].row; const float *o = outT + (size_t)row * 34 * OST; const Pl *h = &g->p[p];
@@ -128,10 +131,31 @@ static void decide(Shard *S, Env *E, const float *outT, const float *outV, const
   for (int k = 0; k < nnb; k++) { int p = nb[k].p, bad = 0; for (int o = 0; o < 4; o++) if (o != p && E->dec[o].a == A_RON) bad = 1; if (bad) continue; if (nb[k].kind == 1) { int t = putBr(S, E, p, nb[k].row, 1, X, Gv); S->BH[t * KB] = 68; pushBr(S, E, p, 1, nb[k].a, t, 0, 0, 0); } else pushBr(S, E, p, 2, nb[k].a, -1, 0, 0, 0); }
   E->nev = 0; doClaims(g, E->dec); }
 
+// 輪到我摸牌、這一圈要結束時：同一個局面換 nd 張不同的摸牌各估一次再平均（摸到什麼是最大的雜訊）。每個選項換的牌相同
+static void multiEnd(Shard *S, Env *E) { float r = 1.0f / E->mn, q[6], m[4]; for (int k = 0; k < 6; k++) q[k] = E->mq[k] * r; for (int k = 0; k < 4; k++) m[k] = E->mm[k] * r; E->mn = 0; E->nev = 0;
+  if (E->br) { brDone(S, E, q, m); brStart(S, E); return; } Rate R = E->rt; int p = E->rollP; for (int z = 0; z < 4; z++) S->res[E->job * 4 + z] = 0; S->res[E->job * 4 + p] = (1 - R.rake) * (3 * (R.r * q[0] + m[0]) + R.r * q[1] + m[1]) - (R.r * q[2] + m[2]) - (R.r * q[3] + m[3]); S->resPol[E->job * 4 + p] = 1 << 30; startHand(S, E); }
+static int multiDraw(Shard *S, Env *E, u8 *X, u8 *Gv, short *pol, int *n) {
+  G *g = &E->g, g0; int p = g->cur, t0 = g->drawn, lo = g->sm ? g->sb + 16 : g->wp + 4, len = E->wt0 - lo, cnt = 1; u8 alt[8]; alt[0] = t0; if (len < 4) return 0;
+  u64 key = mix64(E->br ? (u64)E->bgen * 1315423911ULL + E->bslot : S->seed0 + (u64)(E->job / S->rollK) * 77 + 5); int st = key % len; for (int j = 0; j < len && cnt < S->nd; j++) { int x = lo + (st + j) % len; if (x < g->wt && g->wall[x] < 34) alt[cnt++] = g->wall[x]; } if (cnt < 2) return 0;
+  u8 un[34]; unseenOf(g, p, un); E->nev = 0; E->mn = 0; memset(E->mq, 0, sizeof E->mq); memset(E->mm, 0, sizeof E->mm); g0 = *g;
+  for (int k = 0; k < cnt; k++) { int t = alt[k]; *g = g0; Pl *z = &g->p[p]; z->c[t0]--; z->c[t]++; g->drawn = t; E->mn++;
+    if (canTsumo(g, 0) >= 0) { doTsumo(g); int c; float v; outcome(g, p, &c, &v); E->mq[c] += 1; if (c < 4) E->mm[c] += v; continue; }
+    u8 u2[34]; memcpy(u2, un, 34); u2[t0]++; u2[t]--; if (z->ting) g->ban = ~BIT(t); addRow(S, E, X, Gv, pol, n, p, z, MD_TURN, g->ban, t, u2, 5, t);
+    if (!z->ting && E->nev < 24) { Act ks[8]; int nk = kongOpts(g, p, ks); for (int i = 0; i < nk; i++) { Pl y = afterKong(z, ks[i]); addRow(S, E, X, Gv, pol, n, p, &y, MD_KONG, 0, NOTILE, u2, 6, 0); } } }
+  *g = g0; if (!E->nev) multiEnd(S, E); return 1; }
+static void multiDecide(Shard *S, Env *E, const float *outT, const float *outV, const u8 *X) {
+  float pr[6], val[4]; int tg = E->g.p[E->g.cur].ting; for (int i = 0; i < E->nev;) { size_t row = E->ev[i].row; const float *o = outT + row * 34 * OST, *bo = 0; const u8 *x = X + row * 34 * NC; float b = -1e9f, v;
+    for (int t = 0; t < 34; t++) if (x[t * NC + 36]) { v = evOf(o + t * OST, E->rt, 0, pr, val); if (v > b) b = v, bo = o + t * OST; if (!tg && x[t * NC + 43]) { v = evOf(o + t * OST + 10, E->rt, 0, pr, val); if (v > b) b = v, bo = o + t * OST + 10; } }
+    for (i++; i < E->nev && E->ev[i].kind == 6; i++) { const float *u = outV + (size_t)E->ev[i].row * OST; v = evOf(u, E->rt, 0, pr, val); if (v > b) b = v, bo = u; }
+    if (!bo) { E->mn--; continue; } evOf(bo, E->rt, 0, pr, val); for (int k = 0; k < 6; k++) E->mq[k] += pr[k]; for (int k = 0; k < 4; k++) E->mm[k] += pr[k] * val[k]; }
+  multiEnd(S, E); }
+
 // 往前推進到下一個需要網路判斷的局面，寫好特徵
 static void advance(Shard *S, Env *E, u8 *X, u8 *Gv, short *pol, int *n) {
   for (;;) { if (!E->alive) return; G *g = &E->g; if (g->phase == PH_END) { finish(S, E); continue; }
-    if (g->phase == PH_TURN) { int p = g->cur; const Pl *h = &g->p[p]; if (E->pol[p] < 0) { doSelf(g, heurTurn(g, E->rt, &S->C)); continue; } if (canTsumo(g, 0) >= 0) { doTsumo(g); continue; } Act *ks = E->opt[p]; int nk = kongOpts(g, p, ks); if (h->ting) { if (nk || !((S->bq && (E->br ? p == E->bp : learner(S, E, p))) || (S->roll && (S->rollMode & 4) && p == E->rollP))) { doSelf(g, nk ? ks[0] : (Act){A_DISC, g->drawn, 0}); continue; } g->ban = ~BIT(g->drawn); } /* 訓練時：宣告聽牌後的每一輪也估價，分岔才不用打到底 */
+    if (g->phase == PH_TURN) { int p = g->cur; const Pl *h = &g->p[p]; if (E->pol[p] < 0) { doSelf(g, heurTurn(g, E->rt, &S->C)); continue; }
+      if (S->nd > 1 && g->drawn != NOTILE && !g->rinshan && ((E->br && E->bslot >= 0 && p == E->bp) || (S->roll && S->rollT > 0 && p == E->rollP && E->rollC + 1 >= S->rollT)) && multiDraw(S, E, X, Gv, pol, n)) { if (E->nev) return; continue; }
+      if (canTsumo(g, 0) >= 0) { doTsumo(g); continue; } Act *ks = E->opt[p]; int nk = kongOpts(g, p, ks); if (h->ting) { if (nk || !((S->bq && (E->br ? p == E->bp : learner(S, E, p))) || (S->roll && (S->rollMode & 4) && p == E->rollP))) { doSelf(g, nk ? ks[0] : (Act){A_DISC, g->drawn, 0}); continue; } g->ban = ~BIT(g->drawn); } /* 訓練時：宣告聽牌後的每一輪也估價，分岔才不用打到底 */
       u8 un[34]; unseenOf(g, p, un); E->nev = 0; addRow(S, E, X, Gv, pol, n, p, h, MD_TURN, g->ban, g->drawn, un, 0, 0); for (int i = 0; i < nk; i++) { Pl z = afterKong(h, ks[i]); addRow(S, E, X, Gv, pol, n, p, &z, MD_KONG, 0, NOTILE, un, 1, i); } return; }
     int f = g->phase == PH_ROB ? g->robP : g->lastF, t = g->phase == PH_ROB ? g->robT : g->lastD, any = 0; E->nev = 0;
     for (int j = 1; j < 4; j++) { int p = (f + j) & 3; E->need[p] = 0; E->dec[p] = (Act){A_PASS, 0, 0}; E->ron[p] = -99; if (E->pol[p] < 0) { E->dec[p] = heurClaim(g, p, E->rt, &S->C); continue; }
@@ -166,6 +190,7 @@ API void snap_waits(const Snap *s, float *b, u8 *w) { for (int j = 0; j < 3; j++
 API void snap_info(const Snap *s, int *I, float *F) { I[0] = s->p; I[1] = s->nk; I[2] = s->d; I[3] = s->g.turn; I[4] = s->g.p[s->p].nm; for (int i = 0; i < 5; i++) { I[5 + i] = s->a[i].a | s->a[i].t << 8 | s->a[i].x << 16; F[i] = s->ev[i]; } for (int t = 0; t < 34; t++) I[10 + t] = s->g.p[s->p].c[t]; F[5] = s->rt.r; F[6] = s->rt.rake; for (int i = 0; i < 5; i++) { F[7 + i] = s->rk[i]; F[12 + i] = s->t2[i]; Act a = s->cl ? s->nx[i] : s->a[i]; F[17 + i] = i < s->nk && a.a == A_DISC ? hitBy(&s->g, s->p, -1, a.t) : 0; } F[22] = s->cl; }
 // 開啟分岔：前 nMain 桌正常打，其餘的桌專門跑分岔；cap 之後的回放區給分岔用
 API void shard_self(Shard *S, int k) { S->self = k; }
+API void shard_nd(Shard *S, int n) { S->nd = n > 8 ? 8 : n; }
 API void shard_fixd(Shard *S, int on) { S->fixD = on & 1; S->cv = on >> 1 & 1; }
 API void shard_branch(Shard *S, int nMain, float pB, int cap0, int bcap) { S->nMain = nMain; S->pB = pB; if (!S->bq) { S->bqCap = 4096; S->bq = malloc(sizeof(Br) * S->bqCap); S->BN = calloc(bcap, 1); S->BP = calloc(bcap, 1); S->BH = calloc(bcap * KB, 2); S->BQ = calloc((size_t)bcap * KB * 6, 4); S->BM = calloc((size_t)bcap * KB * 4, 4); S->BG = calloc(bcap, sizeof(long)); } S->bqN = 0; S->cap = cap0; S->b0 = cap0; S->bcap = bcap; S->head = 0; S->bhead = 0; for (int i = 0; i < S->n; i++) S->e[i].br = i >= nMain; }
 API void shard_bstats(Shard *S, double *o) { o[0] = S->bdone; o[1] = S->bqN; S->bdone = 0; }

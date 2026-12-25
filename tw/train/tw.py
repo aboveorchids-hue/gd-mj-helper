@@ -7,9 +7,9 @@ lib.tr_np.restype = C.c_long; lib.tr_np.argtypes = [P]
 lib.tr_get.argtypes = [P, I, P]; lib.tr_set.argtypes = [P, I, P]; lib.tr_setopt.argtypes = [P, P, P, C.c_long]; lib.tr_unset.argtypes = [P, I]; lib.tr_start.argtypes = [P]
 lib.tr_params.argtypes = [P] + [F] * 7; lib.tr_hyper.argtypes = [P] + [F] * 5; lib.tr_iter.argtypes = [P, I, I, I, F, P]
 lib.tr_arena.argtypes = [P, C.c_long, C.c_ulonglong, P, P, I, I, I, I, F, F]; lib.tr_fwd.argtypes = [P] * 5; lib.tr_bwd.argtypes = [P] * 4; lib.tr_offsets.argtypes = [P, P]
-lib.tr_net.argtypes = [P, I, I, I, I, P]; lib.tr_tta.argtypes = [P, I, I]; lib.tr_teach.argtypes = [P, I]
+lib.tr_net.argtypes = [P, I, I, I, I, P]; lib.tr_tta.argtypes = [P, I, I]; lib.tr_ens.argtypes = [P, I, I]; lib.tr_teach.argtypes = [P, I]
 lib.tr_oracle.restype = C.c_long; lib.tr_oracle.argtypes = [P, I, I, I, C.c_ulonglong]; lib.tr_ohyper.argtypes = [P, F, F, F, I, F, F]; lib.tr_oget.argtypes = [P, I, P]; lib.tr_oset.argtypes = [P, P, P, P, C.c_long]
-lib.tr_branch.argtypes = [P, I, F, F, F, I]; lib.tr_sync.argtypes = [P]; lib.tr_self.argtypes = [P, I]; lib.tr_bw.argtypes = [P, F, F]; lib.tr_fixd.argtypes = [P, I]; lib.tr_bstats.argtypes = [P, P]
+lib.tr_branch.argtypes = [P, I, F, F, F, I]; lib.tr_sync.argtypes = [P]; lib.tr_self.argtypes = [P, I]; lib.tr_bw.argtypes = [P, F, F]; lib.tr_fixd.argtypes = [P, I]; lib.tr_nd.argtypes = [P, I]; lib.tr_bstats.argtypes = [P, P]
 NC = lib.dims(0); NG = lib.dims(1); NT = 4
 def ptr(a): return a.ctypes.data
 
@@ -29,6 +29,7 @@ class Trainer:
     def branch(s, nmain, pb=.3, frac=.5, brw=1., center=1): lib.tr_branch(s.t, nmain, pb, frac, brw, center)
     def bw(s, brw, evw): lib.tr_bw(s.t, brw, evw)
     def fixd(s, on): lib.tr_fixd(s.t, on) # 1：各家摸牌順序固定；2：馬上放槍用機率算
+    def nd(s, n): lib.tr_nd(s.t, n) # 分岔回到我時，換 n 張不同的摸牌平均
     def sync(s): lib.tr_sync(s.t) # 打牌的人換成最新的平均版權重
     def self(s, k): lib.tr_self(s.t, k)
     def bstats(s): o = np.zeros(8); lib.tr_bstats(s.t, ptr(o)); n = max(1, o[3]); return dict(done=o[0], queue=o[1], ce=o[2] / n, dmse=o[4] / n, dvar=o[5] / n, n=o[3])
@@ -42,11 +43,15 @@ class Trainer:
         return dict(ce=o[0] / n, val=o[1] / n, evmse=o[2] / n, evvar=o[3] / n, bias=o[4] / n, auxr=o[5] / n, auxw=o[6] / n, n=o[7], gn=o[8] / max(1, iters), tE=o[14], tN=o[15], tT=o[13], rows=o[16], step=int(o[17]), hands=o[20], win=o[21] / h, zimo=o[22] / h, draw=o[23] / h, tai=o[24] / max(1, o[21]), turns=o[25] / h, samples=o[26], ting=o[27] / h, passron=o[28] / max(1, o[29]), oce=o[9] / n, oev=o[10] / n, pev=o[11] / n, all=o[12] / n)
 
 _arenas = {}
-def arena(cfg, pA, pB, deals, seed=1, seats=0b0101, r=0, rake=0, nenv=2048, cfgB=None, ttaA=1, ttaB=1):
-    """同一副牌輪流換位子打；pA／pB：權重（None＝規則型對手）。回傳 A 每盤平均比 B 多贏幾台"""
-    cfgB = cfgB or cfg; big = tuple(max(x, y) for x, y in zip(cfg, cfgB)); key = (big, nenv)
+def arena(cfg, pA, pB, deals, seed=1, seats=0b0101, r=0, rake=0, nenv=2048, cfgB=None, ttaA=1, ttaB=1, moreA=(), moreB=()):
+    """同一副牌輪流換位子打；pA／pB：權重（None＝規則型對手）；moreA／moreB：再一起平均的網路 [(大小, 權重)]（兩邊合計最多 2 個）。回傳 A 每盤平均比 B 多贏幾台"""
+    cfgB = cfgB or cfg; big = tuple(max(x) for x in zip(cfg, cfgB, *[c for c, _ in [*moreA, *moreB]])); key = (big, nenv)
     if key not in _arenas: _arenas[key] = Trainer(*big, nenv=nenv)
-    T = _arenas[key]; A = B = -1; T.tta(0, ttaA); T.tta(1, ttaB)
+    T = _arenas[key]; A = B = -1; T.tta(0, ttaA); T.tta(1, ttaB); k = 2; assert len(moreA) + len(moreB) <= 2
+    for w, more in ((0, moreA), (1, moreB)):
+        m = 0
+        for c, p in more: T.net(k, c, p); m |= 1 << k; k += 1
+        lib.tr_ens(T.t, w, m)
     if pA is not None: T.net(0, cfg, pA); A = 0
     if pB is not None: T.net(1, cfgB, pB); B = 1
     mirror = 2 if seats == 0b0101 else 4; J = deals * mirror; res = np.zeros((J, 4), np.float32); rp = np.zeros((J, 4), np.int32)

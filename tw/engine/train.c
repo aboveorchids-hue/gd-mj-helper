@@ -8,7 +8,8 @@ static double nowS(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t)
 typedef struct { u8 *X[2], *G[2]; short *pol; float *oT, *oV; int k, mr; WS *ws; float *gr; u8 *cx, *cg; } TW;
 // 全知評分網路：看得到三家手牌，只在訓練時用。它替每個選項打分數，當作真正 AI 的學習目標（比單一盤的輸贏穩定得多）
 typedef struct { Net net; float *m, *v, *ema, *gr[MAXT]; WS *ws[MAXT]; long step; double gn[MAXT]; u8 *cx[MAXT], *cg[MAXT]; float mix, all, tau, lrk; int only; } Orc;
-typedef struct TR { Orc *O; int tta[4]; int nt, H, L, HG; Net net[4]; int has[4]; float *m, *v, *ema; long step; Shard *sh[MAXT]; TW tw[MAXT]; u8 *RX, *RG, *RF; float *RQ, *RM; short *RH; u64 *RW; int cap; pthread_barrier_t bar;
+typedef struct TR { Orc *O; int tta[4], ens[4]; // ens[k]：打法 k 除了網路 k，還要平均哪幾個網路（位元）
+  int nt, H, L, HG; Net net[4]; int has[4]; float *m, *v, *ema; long step; Shard *sh[MAXT]; TW tw[MAXT]; u8 *RX, *RG, *RF; float *RQ, *RM; short *RH; u64 *RW; int cap; pthread_barrier_t bar;
   int envSteps, chunks, noInfer; float lr, wd, clip, emaD, auxW, evW; double st[MAXT][20]; double gn[MAXT]; float brW, tgW; int brC; long rows[MAXT]; double tE, tN, tT; } TR;
 typedef void (*PF)(TR *, int); typedef struct { TR *T; int id; PF f; } PA;
 static void *pth(void *a) { PA *p = a; amxThread(); _mm_setcsr(_mm_getcsr() | 0x8040); p->f(p->T, p->id); _tile_release(); return 0; }
@@ -16,10 +17,10 @@ static void par(TR *T, PF f) { pthread_t th[MAXT]; PA a[MAXT]; for (int i = 0; i
 
 INL int flT(int t, int f) { return t < 27 && (f >> (t / 9) & 1) ? t / 9 * 9 + 8 - t % 9 : t; } // f：哪幾門左右翻轉（1 和 9 對調）
 static void inferRows(TR *T, TW *w, int n, const u8 *X, const u8 *G) {
-  for (int k = 0; k < 4; k++) { if (!T->has[k]) continue; int nf = MAX(1, T->tta[k]), ix[BC], c = 0; for (int r = 0; r <= n; r++) { if (r < n && w->pol[r] == k) ix[c++] = r; if (c == BC || (r == n && c)) {
-      for (int z = 0; z < nf; z++) { int f = nf == 2 ? z * 7 : z; // 翻轉平均：1、2 或 8 種
-        for (int i = 0; i < c; i++) { const u8 *x = X + (size_t)ix[i] * 34 * NC; if (!f) memcpy(w->cx + i * 34 * NC, x, 34 * NC); else for (int t = 0; t < 34; t++) memcpy(w->cx + (i * 34 + flT(t, f)) * NC, x + t * NC, NC); memcpy(w->cg + i * NG, G + (size_t)ix[i] * NG, NG); } forward(&T->net[k], w->ws, w->cx, w->cg);
-        for (int i = 0; i < c; i++) { float *a = w->oT + (size_t)ix[i] * 34 * OST, *b = w->oV + (size_t)ix[i] * OST; const float *p = w->ws->oT + (size_t)i * 34 * OD, *q = w->ws->oV + (size_t)i * OD; if (nf == 1) { memcpy(a, p, 34 * OD * 4); memcpy(b, q, OD * 4); } else { float s = 1.0f / nf; if (!z) { memset(a, 0, 34 * OD * 4); memset(b, 0, OD * 4); } for (int t = 0; t < 34; t++) { const float *u = p + flT(t, f) * OD; for (int j = 0; j < OD; j++) a[t * OD + j] += s * u[j]; } for (int j = 0; j < OD; j++) b[j] += s * q[j]; } } } c = 0; } } } }
+  for (int k = 0; k < 4; k++) { if (!T->has[k]) continue; int nf = MAX(1, T->tta[k]), ix[BC], c = 0, na = 1 + __builtin_popcount(T->ens[k]); for (int r = 0; r <= n; r++) { if (r < n && w->pol[r] == k) ix[c++] = r; if (c == BC || (r == n && c)) {
+      for (int e = 0, y = 0; e < 4; e++) if (e == k || (T->ens[k] >> e & 1)) for (int z = 0; z < nf; z++, y++) { int f = nf == 2 ? z * 7 : z; // 翻轉平均：1、2 或 8 種
+        for (int i = 0; i < c; i++) { const u8 *x = X + (size_t)ix[i] * 34 * NC; if (!f) memcpy(w->cx + i * 34 * NC, x, 34 * NC); else for (int t = 0; t < 34; t++) memcpy(w->cx + (i * 34 + flT(t, f)) * NC, x + t * NC, NC); memcpy(w->cg + i * NG, G + (size_t)ix[i] * NG, NG); } forward(&T->net[e], w->ws, w->cx, w->cg);
+        for (int i = 0; i < c; i++) { float *a = w->oT + (size_t)ix[i] * 34 * OST, *b = w->oV + (size_t)ix[i] * OST; const float *p = w->ws->oT + (size_t)i * 34 * OD, *q = w->ws->oV + (size_t)i * OD; if (nf * na == 1) { memcpy(a, p, 34 * OD * 4); memcpy(b, q, OD * 4); } else { float s = 1.0f / (nf * na); if (!y) { memset(a, 0, 34 * OD * 4); memset(b, 0, OD * 4); } for (int t = 0; t < 34; t++) { const float *u = p + flT(t, f) * OD; for (int j = 0; j < OD; j++) a[t * OD + j] += s * u[j]; } for (int j = 0; j < OD; j++) b[j] += s * q[j]; } } } c = 0; } } } }
 static void playSteps(TR *T, int id) { TW *w = &T->tw[id]; for (int s = 0; s < T->envSteps; s++) { int a = w->k, b = 1 - a; double t0 = nowS(); int n = shard_step(T->sh[id], w->oT, w->oV, w->X[a], w->G[a], w->X[b], w->G[b], w->pol); double t1 = nowS(); if (n > w->mr) { fprintf(stderr, "列數超過 %d\n", n); exit(1); } w->k = b; if (!T->noInfer) inferRows(T, w, n, w->X[b], w->G[b]); T->st[id][14] += t1 - t0; T->st[id][15] += nowS() - t1; T->rows[id] += n; if (!n) break; } }
 
 // 損失：結果的交叉熵＋台數（依發生機率加權）＋期望值＋輔助（三家聽哪些牌、是否聽牌）
@@ -131,6 +132,7 @@ API void tr_bstats(TR *T, double *o) { memset(o, 0, 64); for (int i = 0; i < T->
 // 第 k 號換成別的大小的網路（不能比 0 號大）；tta：翻轉平均幾種；teach：老師模式
 API void tr_net(TR *T, int k, int H, int L, int HG, const float *p) { netInit(&T->net[k], H, L, HG); memcpy(T->net[k].p, p, T->net[k].np * 4); T->has[k] = 1; par(T, packAll); }
 API void tr_tta(TR *T, int k, int n) { T->tta[k] = n; }
+API void tr_ens(TR *T, int k, int mask) { T->ens[k] = mask; }
 API void tr_teach(TR *T, int on) { for (int i = 0; i < T->nt; i++) shard_teach(T->sh[i], on); }
 API void tr_start(TR *T) { for (int i = 0; i < T->nt; i++) shard_start(T->sh[i]); }
 API void tr_params(TR *T, float eps, float tau, float lam, float pheur, float pstyle, float pold, float boot) { T->noInfer = boot > 0 && lam >= 1; for (int i = 0; i < T->nt; i++) shard_params(T->sh[i], eps, tau, lam, pheur, pstyle, pold, boot); }
@@ -149,6 +151,7 @@ API void tr_offsets(TR *T, long *o) { Net *n = &T->net[0]; int k = 0;
 API void tr_snap(TR *T, void *buf, int cap, float prob, int t0, int t1) { int c = cap / T->nt; for (int i = 0; i < T->nt; i++) shard_snap(T->sh[i], buf ? (Snap *)buf + (long)i * c : 0, buf ? c : 0, prob, t0, t1); }
 API int tr_snapn(TR *T, int i) { return shard_snapn(T->sh[i]); }
 API void tr_rollmode(TR *T, int m) { for (int i = 0; i < T->nt; i++) shard_rollmode(T->sh[i], m); }
+API void tr_nd(TR *T, int n) { for (int i = 0; i < T->nt; i++) shard_nd(T->sh[i], n); }
 API void tr_fixd(TR *T, int on) { for (int i = 0; i < T->nt; i++) shard_fixd(T->sh[i], on); }
 API void tr_snapcl(TR *T, int on) { for (int i = 0; i < T->nt; i++) shard_snapcl(T->sh[i], on); }
 API void tr_roll(TR *T, const void *r, int W, int K, int rt) { for (int i = 0; i < T->nt; i++) shard_roll(T->sh[i], r, W, K, rt); }
