@@ -17,7 +17,9 @@ class AI {
   load(h, D) { const I = this.io, E = []; let last = null; for (const e of h.ev.slice(0, D.at)) { const k = { f: 0, d: 1, chi: 2, pon: 3, mk: 4, ak: 5, addk: 6 }[e.k]; E.push([k, e.p, e.t, e.k === 'd' ? (e.ting ? 1 : 0) : e.k === 'chi' ? e.c : 0]); if (e.k !== 'f') last = e; }
     if (D.k === 'claim' && !(last && last.k === 'd' && !(last.call && last !== h.ev[D.at - 1]) && last.p === D.from && last.t === D.tile)) E.push([1, D.from, D.tile, D.ting ? 1 : 0]);
     I[0] = Math.max(0, h.dealer); I[1] = h.round; I[2] = h.streak; I[3] = Math.max(0, h.wind); I[4] = D.left; I[5] = E.length; E.forEach((e, i) => I.set(e, 6 + 4 * i)); I.fill(0, 2000, 2034); for (const t of D.hand) if (t >= 0) I[2000 + t]++; I[2034] = D.k === 'turn' ? D.drawn : -1; I[2035] = D.passW ? 1 : 0; this.x.load(); }
-  advise(h, D) { this.load(h, D); let n; if (D.rob) n = this.x.adviseRob(D.from, D.tile); else if (D.k === 'turn') n = this.x.adviseTurn(); else { const b = D.btn; n = this.x.adviseClaim(b ? (b.chi ? 1 : 0) | (b.pon ? 2 : 0) | (b.kong ? 4 : 0) | 8 : 15); } return this.opts(n); }
+  advise(h, D) { this.load(h, D); let n; if (D.rob) n = this.x.adviseRob(D.from, D.tile); else if (D.k === 'turn') n = this.x.adviseTurn(); else { const b = D.btn; n = this.x.adviseClaim(b ? (b.chi ? 1 : 0) | (b.pon ? 2 : 0) | (b.kong ? 4 : 0) | 8 : 15); } const r = this.opts(n);
+    // 剩幾張是估的（羅盤被蓋住，通常牌河也有看不到的）：不賭等更大的，能胡就胡
+    if (D.est) { const w = r.opts.findIndex(o => o.a === 'ron' || o.a === 'tsumo'); if (w >= 0) { r.best = w; for (const o of r.opts) o.ev = Math.min(o.ev, r.opts[w].ev); } } return r; }
   // ---- 實際打一圈比較 ----
   // 剛算完建議後呼叫：前 k 名可以比的話回傳選項數（0＝不用比，例如可以胡）
   deepBegin(claim, k) { return this.x.sbegin(k, claim ? 1 : 0); }
@@ -44,9 +46,14 @@ class AI {
 }
 // 背景執行緒：收到一個決定就算建議、再試打
 function deepWorker() { let ai = null; self.onmessage = async e => { const m = e.data; try { if (m.init) { ai = await new AI().init(m.wasm, m.nets, m.tta); ai.tta = m.tta; self.postMessage({ ready: 1 }); return; } ai.rate(m.r, m.rake); ai.advise(m.h, m.D); self.postMessage({ id: m.id, L: ai.deep(m.D.k === 'claim', m.k, m.n, m.ms, m.seed) }); } catch (x) { self.postMessage({ id: m.id, L: null, err: String(x) }); } }; }
+// w：可以用的執行緒，各自一次做一件（w.j）。做太久沒回答（比時限多 6 秒）或出錯的，關掉換新的，那件事當作沒有結果，不會讓別人一直等
 class Pool {
-  constructor(pack, tta, n) { this.w = []; this.q = []; this.id = 0; this.cb = new Map(); this.ok = 0; const src = `const ACTN=${JSON.stringify(ACTN)},TAIN=${JSON.stringify(TAIN)};${AI.toString()};(${deepWorker.toString()})()`, url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); this.ready = new Promise((yes, no) => { for (let i = 0; i < n; i++) { const w = new Worker(url); w.busy = true; w.onerror = () => { w.dead = true; no(new Error('背景執行緒不能用')); }; w.onmessage = e => { if (e.data.ready) { this.ok++; w.busy = false; this.w.push(w); yes(); this.pump(); return; } w.busy = false; const f = this.cb.get(e.data.id); this.cb.delete(e.data.id); f && f(e.data.L); this.pump(); }; w.postMessage({ init: 1, wasm: pack.wasm, nets: pack.nets, tta }); } }); }
-  pump() { for (const w of this.w) if (!w.busy && this.q.length) { const j = this.q.shift(); if (j.dead && j.dead()) { this.cb.delete(j.m.id); j.no(null); this.pump(); return; } w.busy = true; w.postMessage(j.m); } }
-  job(m, first, dead) { return new Promise(yes => { m.id = ++this.id; this.cb.set(m.id, yes); this.q[first ? 'unshift' : 'push']({ m, dead, no: yes }); this.pump(); }); }
+  constructor(pack, tta, n) { this.w = []; this.q = []; this.id = this.ok = this.lost = 0; const src = `const ACTN=${JSON.stringify(ACTN)},TAIN=${JSON.stringify(TAIN)};${AI.toString()};(${deepWorker.toString()})()`, url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    this.ready = new Promise((yes, no) => { this.add = () => { const w = new Worker(url), end = L => { clearTimeout(w.tm); const j = w.j; w.j = null; if (j) j.yes(L); };
+      w.kill = () => { w.terminate(); this.w = this.w.filter(x => x !== w); end(null); if (++this.lost < 20) this.add(); else if (!this.w.length) for (const j of this.q.splice(0)) j.yes(null); this.pump(); };
+      w.onerror = () => { if (this.w.includes(w)) w.kill(); else no(new Error('背景執行緒不能用')); };
+      w.onmessage = e => { if (e.data.ready) { this.ok++; this.w.push(w); yes(); } else if (w.j && e.data.id === w.j.m.id) end(e.data.L); this.pump(); }; w.postMessage({ init: 1, wasm: pack.wasm, nets: pack.nets, tta }); }; for (let i = 0; i < n; i++) this.add(); }); }
+  pump() { for (const w of this.w) while (!w.j && this.q.length) { const j = this.q.shift(); if (j.dead && j.dead()) { j.yes(null); continue; } w.j = j; w.tm = setTimeout(w.kill, j.m.ms + 6000); w.postMessage(j.m); } }
+  job(m, first, dead) { return new Promise(yes => { m.id = ++this.id; this.q[first ? 'unshift' : 'push']({ m, dead, yes }); this.pump(); }); }
 }
 if (typeof module !== 'undefined') module.exports = { AI, ACTN, TAIN, Pool };
